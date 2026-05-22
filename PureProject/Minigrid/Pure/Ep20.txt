@@ -1,0 +1,71 @@
+============================================================
+ Results — Ep20
+ FSM size: 5 states   |   Episodes: 20
+ Avg steps to goal: 10.1   |   Total CSVs learned: 16
+============================================================
+
+Transition                       Times seen   Novel save
+--------------------------------------------------------
+  s0 --[a]--> s1                             32          YES
+  s0 --[b]--> s2                             38          YES
+  s1 --[a]--> s3                             25          YES
+  s1 --[b]--> s0                             28          YES
+  s2 --[a]--> s3                             16          YES
+  s2 --[b]--> s0                             22          YES
+  s3 --[a]--> s4                             20          YES
+  s3 --[b]--> s1                             21          YES
+--------------------------------------------------------
+  Coverage: 8/8 transitions visited (100%)
+
+Learned CSV patterns:
+--------------------------------------------------------
+  C1:
+    target  : ['in_s0_D']
+    pos src : ['in_s0_D', 'in_s1', 'in_s1_A', 'did_a']
+  C2:
+    target  : ['in_s1_A']
+    pos src : ['in_s0_D', 'in_s1', 'in_s1_A', 'did_a']
+  C3:
+    target  : ['in_s0_A']
+    pos src : ['in_s0', 'in_s0_A', 'in_s1_D', 'did_b']
+  C4:
+    target  : ['in_s1_D']
+    pos src : ['in_s0', 'in_s0_A', 'in_s1_D', 'did_b']
+  C5:
+    target  : ['in_s0_D']
+    pos src : ['in_s0_D', 'in_s2', 'in_s2_A', 'did_b']
+  C6:
+    target  : ['in_s2_A']
+    pos src : ['in_s0_D', 'in_s2', 'in_s2_A', 'did_b']
+  C7:
+    target  : ['in_s2_D']
+    pos src : ['in_s2_D', 'in_s3', 'in_s3_A', 'did_a']
+  C8:
+    target  : ['in_s3_A']
+    pos src : ['in_s2_D', 'in_s3', 'in_s3_A', 'did_a']
+  C9:
+    target  : ['in_s3_D']
+    pos src : ['in_s3_D', 'in_s4', 'in_s4_A', 'did_a']
+  C10:
+    target  : ['in_s4_A']
+    pos src : ['in_s3_D', 'in_s4', 'in_s4_A', 'did_a']
+  C11:
+    target  : ['in_s1_A']
+    pos src : ['in_s1', 'in_s1_A', 'in_s3_D', 'did_b']
+  C12:
+    target  : ['in_s3_D']
+    pos src : ['in_s1', 'in_s1_A', 'in_s3_D', 'did_b']
+  C13:
+    target  : ['in_s0_A']
+    pos src : ['in_s0', 'in_s0_A', 'in_s2_D', 'did_b']
+  C14:
+    target  : ['in_s2_D']
+    pos src : ['in_s0', 'in_s0_A', 'in_s2_D', 'did_b']
+  C15:
+    target  : ['in_s1_D']
+    pos src : ['in_s1_D', 'in_s3', 'in_s3_A', 'did_a']
+  C16:
+    target  : ['in_s3_A']
+    pos src : ['in_s1_D', 'in_s3', 'in_s3_A', 'did_a']
+
+============================================================

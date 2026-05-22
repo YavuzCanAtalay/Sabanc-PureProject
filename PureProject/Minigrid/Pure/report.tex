@@ -1,0 +1,436 @@
+\documentclass[12pt, a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{cite}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{setspace}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{xcolor}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue,
+    citecolor=blue
+}
+
+\onehalfspacing
+
+\title{
+    \Large\textbf{Developmental Continual Learning via State Variable Networks:\\
+    From Grid-Based Environments to Finite State Machines}\\[0.8em]
+    \large Project Technical Report
+}
+
+\author{Yavuz Atalay}
+
+\date{\today}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{abstract}
+This report documents the initial development of a learning system grounded in
+the Developmental Design Paradigm introduced by Erden and Faltings~\cite{erden2025}.
+The system aims to implement a biologically inspired, gradient-free continual
+learner — termed \emph{The Modeller} — that discovers causal structure in an
+environment purely from sequential observations, without relying on external
+perceptual aids such as computer vision or image processing.
+The core representational units are \emph{State Variables} (SVs), classified as
+Basic (BSVs), Delta (DSVs), and Conditioning (CSVs), which together form a
+dynamically growing \emph{State Variable Network} (SVN) that captures observed
+environmental dynamics.
+
+We first attempted to deploy this framework within the MiniGrid environment.
+This effort exposed a fundamental mismatch: MiniGrid's visual, object-rich
+observation space presupposes a perceptual preprocessing layer that the
+framework deliberately excludes.  Objects of conceptually identical type (e.g.,
+keys of different colours, doors in different positions) are presented as
+distinct entities in the raw state, making it impossible for the Modeller to
+generalise without external aid.  Combined with the environment's inherent
+complexity, this rendered MiniGrid unsuitable as a first-stage testbed.
+
+We therefore pivot to a \emph{Finite State Machine} (FSM) environment: a
+transparent, fully observable, ten-state system in which all transitions are
+deterministic and symbolic.  The FSM provides an ideal baseline for validating
+the core learning loop — random exploration, novelty detection via information
+gain, and incremental CSV formation — before scaling to more complex settings.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+
+\subsection{Problem Definition}
+
+Contemporary machine learning systems excel at approximating functions from
+large, stationary datasets, but they struggle when knowledge must be accumulated
+\emph{continually} from a stream of sequential experience.  The dominant
+paradigm relies on fixed neural architectures whose weights encode knowledge in
+a distributed, opaque manner.  When new information arrives, updating the
+weights to incorporate it invariably degrades previously acquired
+knowledge~\cite{erden2025} — a phenomenon widely known as \emph{catastrophic
+forgetting}, or more precisely \emph{destructive adaptation}.
+
+Beyond the forgetting problem, two further limitations are central to this
+work.  First, learned representations in neural networks are inherently
+non-decomposable: there is no principled way to identify which subset of
+parameters encodes a specific piece of knowledge, nor to extract and reuse it
+in a different context.  Second, integrating learned knowledge with deliberate,
+goal-directed behaviour is difficult because the internal structure of the model
+does not expose the causal skeleton of the environment in a form that a planner
+can reason over.
+
+The target problem is therefore the following: \emph{how can an agent build a
+structured, reusable, and comprehensible model of an environment from purely
+sequential observations, without gradient-based optimisation, without task
+boundaries, and without forgetting?}
+
+\subsection{Purpose and Scope}
+
+This project implements and evaluates the \emph{Modeller} component described
+in~\cite{erden2025}, which addresses exactly the problem above.  The Modeller
+learns a discrete topological representation — a \emph{State Variable Network}
+(SVN) — by observing binary environmental signals and identifying statistically
+novel co-activation patterns among them.  Learning proceeds step-by-step,
+locally, and without any aggregate optimisation objective.
+
+The scope of the current phase is:
+\begin{itemize}[noitemsep]
+    \item Implement the three SV types (BSV, DSV, CSV) and the Modeller's
+          four-stage learning cycle.
+    \item Validate the learning loop on a controlled, fully observable
+          environment.
+    \item Identify and resolve practical obstacles before scaling.
+\end{itemize}
+
+The long-term vision is an agent that traverses increasingly complex
+environments, autonomously building a causal world model that is both usable
+by a planner and inspectable by a human.
+
+\subsection{Challenges}
+
+\subsubsection{Novelty of the Approach}
+
+The Modeller is not a standard reinforcement learning agent, nor a Bayesian
+structure learner, nor a recurrent network.  It occupies an unusual position in
+the design space: it is \emph{gradient-free} yet learns continuously;
+it is \emph{symbolic} at the representational level yet derived purely from
+observation; and it \emph{preserves past knowledge} by construction rather than
+by replay or regularisation.  Theorem~1 in~\cite{erden2025} formally
+establishes this preservation property through the notion of \emph{local
+variation and selection}.
+
+This novelty means there is no established engineering recipe to follow.
+Design decisions — such as the information-gain threshold that controls when a
+pattern is deemed novel, or the granularity of the BSV set — must be reasoned
+about from first principles and validated empirically.
+
+\subsubsection{Environment Design}
+
+A critical design question is what constitutes an appropriate \emph{observation
+space}.  BSVs must be binary signals that the Modeller can receive without any
+preprocessing.  In practice, raw sensor data (pixel arrays, continuous joint
+angles, natural language) must be pre-segmented into such signals before the
+Modeller can operate.  Choosing this boundary — what counts as an atomic
+observable — directly determines what causal relationships the Modeller can and
+cannot discover.
+
+For the initial experiments this means the environment itself must be designed
+so that its state is naturally expressible as a set of binary variables, without
+requiring any perceptual transformation.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{First Attempt: MiniGrid}
+
+\subsection{Overview of MiniGrid}
+
+MiniGrid~\cite{minigrid} is a lightweight 2D grid-world library built on top of
+the Gymnasium interface.  It provides a collection of partially observable,
+object-centric environments in which an agent navigates rooms, picks up keys,
+opens doors, and reaches goal tiles.  Each cell in the grid may contain one of
+several object types (wall, floor, door, key, ball, box, goal), and each object
+carries a colour attribute.  The agent's observation is a small egocentric
+window encoded as a three-channel integer array: \texttt{(object\_type, colour,
+state)}.
+
+MiniGrid was initially selected because:
+\begin{itemize}[noitemsep]
+    \item It is low-dimensional relative to pixel-based environments.
+    \item Its action space is discrete and small (turn left/right, move forward,
+          pick up, toggle, done).
+    \item It has an active open-source community and is widely used as a
+          research benchmark.
+\end{itemize}
+
+A custom environment (\texttt{AdaptiveEnv}) was implemented on top of MiniGrid,
+featuring a randomised room layout with a wall divider, a \texttt{DualLockDoor}
+requiring both a red and a blue key to open, and a randomly placed goal tile.
+BSVs were defined for six binary signals: \texttt{has\_red\_key},
+\texttt{has\_blue\_key}, \texttt{door\_open}, \texttt{door\_unlocked},
+\texttt{past\_wall}, and \texttt{at\_goal}.  A \texttt{CuriousAgent} was
+implemented to act based on object valences learned from DSV signals, using BFS
+pathfinding over the known grid.
+
+\subsection{Why MiniGrid Was Abandoned}
+
+Despite the working implementation, three fundamental problems emerged that
+made MiniGrid unsuitable as a first-stage environment for the Modeller.
+
+\subsubsection{Complexity Mismatch}
+
+MiniGrid environments, even in their simplest configurations, present the agent
+with a combinatorial state space.  The number of distinct grid configurations
+grows exponentially with grid size, and the partial observability of the
+egocentric window means that the same underlying world state can produce many
+different observations depending on the agent's position and orientation.  The
+Modeller is designed to learn from \emph{sequential} experience by detecting
+recurring patterns; in a high-dimensional, partially observable space, the
+number of exposures required before any pattern recurs to a statistically
+meaningful degree is prohibitively large.  The information-gain threshold
+$I = 1/(1+n)$ will remain near 1.0 for almost every observation, causing the
+Modeller to create a new CSV at virtually every step and leading to an
+unbounded, uninterpretable network.
+
+\subsubsection{No External Perceptual Aid}
+
+The Modeller operates on binary state variables.  It has no internal mechanism
+for processing images, computing distances, recognising object shapes, or
+performing any form of feature extraction.  MiniGrid's native observation — a
+$7 \times 7 \times 3$ integer array — cannot be fed to the Modeller directly.
+Any meaningful signal (``there is a red key somewhere in the room'') must be
+extracted from the raw array by an external perception module.
+
+In the custom implementation, this extraction was hard-coded: the agent iterated
+over the full grid to detect keys, doors, and the goal tile.  This works for a
+single hand-crafted environment but does not generalise.  More critically, it
+violates the design philosophy: if the Modeller requires a hand-engineered
+perception layer to even \emph{observe} the environment, it is not learning
+the environment structure — it is being told it.
+
+\subsubsection{Object Identity and Perceptual Aliasing}
+
+MiniGrid environments contain multiple objects of the same type that differ only
+in attributes such as colour or position.  From the Modeller's perspective,
+\texttt{red\_key} and \texttt{blue\_key} are two entirely separate BSVs.
+However, the visual encoding of these objects in the observation array is
+structurally identical save for a single integer channel.  Without a
+pre-processing step that explicitly maps colour-coded cells to named BSVs, the
+Modeller cannot distinguish them.
+
+More broadly, this points to a deeper issue: MiniGrid implicitly assumes that
+the agent possesses object-level perception — the ability to segment the visual
+field into discrete, labelled entities.  This is a form of \emph{perceptual
+aliasing} that requires either computer vision, a symbolic scene parser, or
+hard-coded detection logic.  None of these are consistent with the goal of
+a perception-free, self-contained learner.
+
+As a consequence, a grid-world agent must perceive, for example, a red key and a
+blue key as the \emph{same type of entity} until it has the perceptual machinery
+to distinguish them.  Treating them as separate BSVs from the start injects
+ground-truth perceptual knowledge that the agent has not earned through
+exploration.
+
+\subsubsection{Summary}
+
+Table~\ref{tab:minigrid_issues} summarises the three failure modes.
+
+\begin{table}[h]
+\centering
+\caption{Reasons MiniGrid was abandoned as the primary testbed.}
+\label{tab:minigrid_issues}
+\begin{tabular}{lp{9cm}}
+\toprule
+\textbf{Issue} & \textbf{Consequence for the Modeller} \\
+\midrule
+High state-space complexity & Patterns rarely recur; CSV count grows
+unboundedly; network becomes uninterpretable. \\[4pt]
+No perceptual preprocessing & Raw observations are integer arrays; the
+Modeller cannot extract binary signals without external vision/parsing. \\[4pt]
+Object identity aliasing & Conceptually identical objects (same type,
+different colour/position) are distinct in the array but indistinguishable
+without a perception layer; injects prior knowledge. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Current Approach: Finite State Machine Environment}
+
+\subsection{Design Rationale}
+
+The failures of MiniGrid motivate a deliberate step back to the simplest
+environment in which the Modeller's core loop can be validated without any
+confounding perceptual complexity.  A \emph{Finite State Machine} (FSM)
+satisfies this requirement:
+
+\begin{itemize}[noitemsep]
+    \item The state is fully observable and already symbolic — no perception
+          layer is needed.
+    \item Each state is naturally encoded as a binary BSV (\texttt{in\_s$i$} is
+          ACTIVE if and only if the agent is currently in state $s_i$).
+    \item Transitions are deterministic given the action, so the Modeller's
+          learned CSVs have a ground-truth against which they can be verified.
+    \item The state space is small enough that patterns recur within tens of
+          episodes, giving the information-gain mechanism a meaningful signal.
+\end{itemize}
+
+\subsection{Environment Structure}
+
+The FSM consists of ten states: one initial state $s_0$, eight intermediate
+states $s_1, \ldots, s_8$, and one absorbing final (goal) state $s_9$.  Two
+actions are available at every state: $a$ and $b$.  The transition function is
+defined in Table~\ref{tab:fsm_transitions}.
+
+\begin{table}[h]
+\centering
+\caption{FSM transition table. Back-edges on action $b$ introduce loops that
+slow random exploration and increase pattern diversity.}
+\label{tab:fsm_transitions}
+\begin{tabular}{ccc}
+\toprule
+\textbf{Current state} & \textbf{Action $a$} & \textbf{Action $b$} \\
+\midrule
+$s_0$ & $s_1$ & $s_2$ \\
+$s_1$ & $s_3$ & $s_4$ \\
+$s_2$ & $s_3$ & $s_5$ \\
+$s_3$ & $s_6$ & $s_1$ \\
+$s_4$ & $s_6$ & $s_7$ \\
+$s_5$ & $s_7$ & $s_2$ \\
+$s_6$ & $s_8$ & $s_4$ \\
+$s_7$ & $s_8$ & $s_5$ \\
+$s_8$ & $s_9$ & $s_6$ \\
+$s_9$ & $s_9$ & $s_9$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The transition graph has a diamond-like structure with two diverging paths from
+$s_0$ that merge at $s_3$ or $s_6$, leading through $s_8$ to the goal.
+Back-edges (e.g.\ $s_3 \xrightarrow{b} s_1$, $s_8 \xrightarrow{b} s_6$) ensure
+that a purely random agent loops through intermediate states multiple times
+before accidentally reaching $s_9$, providing the repeated observations the
+Modeller needs.
+
+\subsection{State Variable Wiring}
+
+Following~\cite{erden2025} (footnote~4), actions taken by the agent in the
+previous step are also represented as BSVs.  The full BSV set is:
+
+\begin{align*}
+    \text{State BSVs:}  &\quad \texttt{in\_s0},\ \texttt{in\_s1},\ \ldots,\ \texttt{in\_s9} \\
+    \text{Action BSVs:} &\quad \texttt{did\_a},\ \texttt{did\_b}
+\end{align*}
+
+This gives 12 BSVs and 24 automatically derived DSVs.  Each transition
+simultaneously deactivates the current-state BSV and activates the next-state
+BSV, firing two DSVs (a deactivation DSV on the source state and an activation
+DSV on the target state).  The Modeller observes these co-firing DSVs as a
+novel pattern and creates a CSV encoding the relationship.
+
+\subsection{Learning Pipeline}
+
+The complete pipeline per episode step is:
+
+\begin{enumerate}[noitemsep]
+    \item The agent selects a random action $\in \{a, b\}$.
+    \item The FSM transitions to the next state.
+    \item \texttt{update\_bsvs} pushes the new state into all BSVs, which
+          propagate their DSVs.
+    \item \texttt{Modeller.step()} runs:
+    \begin{enumerate}[noitemsep, label=\alph*.]
+        \item Evaluate all existing CSVs.
+        \item Compute information gain $I = 1/(1+n)$ for the current pattern.
+        \item If $I > \theta$ (default $\theta = 0.15$, i.e.\ fewer than
+              $\approx 6$ prior observations of this pattern): create new CSVs
+              for all unexplained active DSVs (\emph{initial formation}); apply
+              negative-connections formation and refinement.
+        \item Refresh the SPN visualisation.
+    \end{enumerate}
+    \item If the FSM is in state $s_9$, the episode ends.
+\end{enumerate}
+
+Episodes repeat for a configurable number of iterations (default: 20).  Over
+time, information gain decreases for well-known transitions and the CSV count
+stabilises, indicating that the Modeller has converged on a complete model of
+the FSM's causal structure.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Next Steps}
+
+The immediate next objective is to validate and analyse the Modeller's
+behaviour on the FSM environment across multiple episodes and characterise:
+
+\begin{enumerate}[noitemsep]
+    \item \textbf{Convergence}: does the total CSV count stabilise, and if so,
+          after how many episodes?
+    \item \textbf{Accuracy}: do the learned CSVs correctly reflect the FSM's
+          transition table (correct source/target pairs, correct positive and
+          negative connections)?
+    \item \textbf{Completeness}: are all 18 non-trivial transitions eventually
+          captured by at least one CSV?
+    \item \textbf{Threshold sensitivity}: how does varying $\theta$ affect the
+          number of CSVs formed and the quality of the learned model?
+\end{enumerate}
+
+Once these properties are confirmed on the FSM, the natural progression is:
+\begin{itemize}[noitemsep]
+    \item Increase FSM complexity (more states, stochastic transitions,
+          partial observability).
+    \item Integrate the Planner component from~\cite{erden2025} to demonstrate
+          goal-directed behaviour using the learned SVN.
+    \item Gradually reintroduce richer environments — starting with
+          fully-observable grid worlds with symbolic observations — once
+          a reliable perception-to-BSV mapping strategy is established.
+\end{itemize}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+
+This report has described the motivation, implementation, and early outcomes of
+a project to realise the Modeller component of the Developmental Design
+Paradigm.  The attempt to use MiniGrid as the primary environment revealed
+three concrete obstacles — state-space complexity, the absence of a perception
+layer, and object-identity aliasing — that collectively prevent the Modeller
+from operating as intended without auxiliary engineering that undermines the
+framework's core principles.
+
+The pivot to a Finite State Machine environment removes all three obstacles.
+The FSM provides a transparent, fully symbolic, fully observable testbed in
+which the Modeller's information-gain-driven CSV formation can be exercised,
+measured, and verified against a known ground truth.  This establishes the
+foundation on which more complex and ultimately open-ended environments can be
+introduced.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{plain}
+\begin{thebibliography}{9}
+
+\bibitem{erden2025}
+Z.~D.~Erden and B.~Faltings,
+``Foundations of a Developmental Design Paradigm for Integrated Continual
+Learning, Deliberative Behavior, and Comprehensibility,''
+\emph{IEEE Transactions on Emerging Topics in Computational Intelligence},
+2025.
+\href{https://doi.org/10.1109/TETCI.2025.3628744}{doi:10.1109/TETCI.2025.3628744}
+
+\bibitem{minigrid}
+M.~Chevalier-Boisvert et al.,
+``Minigrid \& Miniworld: Modular \& Customizable Reinforcement Learning
+Environments for Goal-Oriented Tasks,''
+\emph{NeurIPS Datasets and Benchmarks Track}, 2023.
+
+\end{thebibliography}
+
+\end{document}

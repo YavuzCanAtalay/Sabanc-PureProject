@@ -1,0 +1,673 @@
+\documentclass[12pt, a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{cite}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{setspace}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{colortbl}
+\usepackage{array}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=blue,
+    citecolor=blue
+}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{blue},
+    commentstyle=\color{gray},
+    frame=single,
+    breaklines=true,
+    backgroundcolor=\color{gray!8}
+}
+
+\definecolor{bugred}{RGB}{192,57,43}
+\definecolor{fixgreen}{RGB}{39,174,96}
+\definecolor{noteblue}{RGB}{41,128,185}
+
+\onehalfspacing
+
+\title{
+    \Large\textbf{Modeller Correctness Analysis and Planner Integration:\\
+    Bug Identification, Fixes, and Emergent Goal-Directed Behaviour}\\[0.8em]
+    \large Project Technical Report --- Phase~2
+}
+
+\author{Yavuz Atalay}
+
+\date{\today}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{abstract}
+This report is a direct continuation of the Phase~1 report, which established
+the Finite State Machine (FSM) environment and described the initial
+implementation of the Modeller component from Erden and
+Faltings~\cite{erden2025}.  Phase~1 left the agent in a state where learning
+occurred but was systematically incorrect, and the agent acted randomly forever
+regardless of what it had learned.
+
+This report documents a rigorous theory-to-code audit that identified five
+implementation defects, explains precisely why each defect caused incorrect
+behaviour, and describes the fixes applied.  Following the corrections, the
+Modeller converges to exactly the theoretically expected number of Conditioning
+State Variables (CSVs) in a small number of episodes.  We additionally
+implement the \emph{Planner} component: a backward-BFS agent that reads the
+Modeller's learned transition map and selects actions purposefully rather than
+randomly, demonstrating the full Modeller--Planner loop described in the
+original paper.  Empirical results on a 5-state FSM over 20 episodes are
+presented and analysed.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Background and Motivation}
+
+The Phase~1 report described how the Modeller's four-stage learning cycle
+(evaluate $\to$ initial formation $\to$ negative connections $\to$ refinement)
+was implemented in \texttt{environment\_States.py}, and how a Finite State
+Machine environment was chosen as a transparent, fully observable testbed.
+An FSM with $n$ states, two actions, and all non-trivial transitions distinct
+has a ground-truth model that can be compared directly against the Modeller's
+output.
+
+After the Phase~1 implementation, two problems were visible in practice:
+\begin{enumerate}[noitemsep]
+    \item The Modeller was saving new CSV patterns on every single step
+          indefinitely, never converging.
+    \item The agent's behaviour never improved with experience: it continued to
+          act randomly whether it had seen 1 or 1000 transitions.
+\end{enumerate}
+
+Both problems have distinct root causes.  The first is a consequence of
+five deviations between the paper's specification and the implementation.
+The second is an architectural omission: the Planner was never connected.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Implementation Bugs: Theory vs.\ Code}
+
+A systematic comparison of the paper's Algorithm~1 against the code identified
+the following defects.  Each is described with the incorrect behaviour it
+caused, the theoretical basis for the fix, and the corrected code.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Bug 1 — Action Variables Generated Spurious Change Events}
+
+\subsubsection*{Problem}
+
+The paper (footnote~4 of~\cite{erden2025}) states explicitly that action
+variables \emph{must not have associated DSVs}.  A DSV (Delta State Variable)
+fires whenever the underlying BSV crosses a boundary: either INACTIVE
+$\to$ ACTIVE (an \emph{activation DSV}) or ACTIVE $\to$ INACTIVE (a
+\emph{deactivation DSV}).
+
+In the Phase~1 code, action BSVs \texttt{did\_a} and \texttt{did\_b} were
+instantiated as ordinary \texttt{BSV} objects, which automatically create a
+pair of DSVs.  As a result, every time the agent took action~$a$ or $b$, the
+corresponding action BSV transitioned and its DSVs fired.  From the Modeller's
+perspective these firings looked like genuine novel environmental events,
+causing spurious CSV formation unrelated to any state transition.
+
+\subsubsection*{Fix}
+
+A new class \texttt{ActionBSV} was introduced as a direct subclass of
+\texttt{StateVariable} (bypassing \texttt{BSV}):
+
+\begin{lstlisting}[language=Python]
+class ActionBSV(StateVariable):
+    """BSV for action variables -- no DSVs (paper footnote 4)."""
+    @property
+    def dsvs(self):
+        return ()
+    def update(self, new_state):
+        self.state = new_state
+\end{lstlisting}
+
+The \texttt{dsvs} property returns an empty tuple, so the action variable
+contributes to the active-source context (informing which action was taken) but
+never fires change-detection events.  The \texttt{make\_bsvs()} function in
+\texttt{fsm\_run.py} was updated to use \texttt{ActionBSV} for \texttt{did\_a}
+and \texttt{did\_b}.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Bug 2 — CSV Evaluation Treated UNOBSERVED as Confirming Evidence}
+
+\subsubsection*{Problem}
+
+The paper's definition of a CSV's state is unambiguous: given that its
+source conditions are satisfied, a CSV is ACTIVE if its target is ACTIVE, and
+INACTIVE if its target is INACTIVE.  The UNOBSERVED value exists only as a
+``no information'' placeholder.
+
+The original \texttt{CSV.evaluate()} contained:
+\begin{lstlisting}[language=Python]
+active   = all(t.state in (ACTIVE,   UNOBSERVED) for t in self.targets)
+inactive = all(t.state in (INACTIVE, UNOBSERVED) for t in self.targets)
+\end{lstlisting}
+Because UNOBSERVED satisfied \emph{both} conditions simultaneously, a target
+in the UNOBSERVED state caused \texttt{active = True} and
+\texttt{inactive = True}.  The subsequent logic
+(\texttt{if active and not inactive}) then produced \texttt{UNOBSERVED}, which
+is technically the right output, but only by accident: for any target that
+was ACTIVE the result was still \texttt{ACTIVE and not INACTIVE = ACTIVE},
+which is correct; however, the treatment of UNOBSERVED as partial confirmation
+distorted the boundary conditions and made the logic fragile for target lists
+with mixed states.
+
+More critically, it masked a related defect in the negative-connection
+trigger (see Bug~3).
+
+\subsubsection*{Fix}
+
+\begin{lstlisting}[language=Python]
+active   = all(t.state == ACTIVE   for t in self.targets)
+inactive = all(t.state == INACTIVE for t in self.targets)
+if active:
+    self.state = ACTIVE
+elif inactive:
+    self.state = INACTIVE
+else:
+    self.state = UNOBSERVED
+\end{lstlisting}
+
+A CSV is now ACTIVE only when all its targets are definitively ACTIVE,
+INACTIVE only when all targets are definitively INACTIVE, and UNOBSERVED in
+all other cases (targets are UNOBSERVED, or mixed).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Bug 3 — Negative Connections Triggered on the Wrong Condition}
+
+\subsubsection*{Problem}
+
+The paper's Stage~3 (Negative Connections) adds a negative source to a CSV
+when that CSV's sources are satisfied but the expected event did \emph{not}
+occur.  This corresponds to the case where the CSV predicted ACTIVE (sources
+matched) but the target was in fact INACTIVE --- a false positive prediction.
+
+The original code triggered this on:
+\begin{lstlisting}[language=Python]
+if csv.sources_satisfied() and csv.state == UNOBSERVED:
+\end{lstlisting}
+
+After the Bug~2 fix, \texttt{UNOBSERVED} now means ``target has no definite
+state'' (i.e.\ the target was UNOBSERVED in the environment, not a failed
+prediction).  A failed prediction corresponds to \texttt{csv.state == INACTIVE}
+(sources satisfied, target fired \emph{not}).
+
+Using UNOBSERVED as the trigger caused negative connections to be added
+whenever a target happened to be in an indeterminate state, rather than
+whenever a genuine prediction failure occurred.
+
+\subsubsection*{Fix}
+
+\begin{lstlisting}[language=Python]
+if csv.sources_satisfied() and csv.state == INACTIVE:
+\end{lstlisting}
+
+Negative connections are now only added when the Modeller observes a true
+prediction failure: the context matched (sources satisfied) but the expected
+event did not materialise (target INACTIVE).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Bug 4 — Information Gate Blocked Convergence}
+
+\subsubsection*{Problem}
+
+The \texttt{InformationTracker} computed an information-gain score
+$I = 1/(1+n)$ and gated the entire learning phase behind
+$I > \theta$ (default $\theta = 0.15$).  This means that after approximately
+six observations of any pattern, the Modeller stopped learning about it.
+
+This was originally intended to prevent wasted computation on well-known
+patterns.  However, it had an unintended consequence: the evaluation of
+existing CSVs continued regardless of the gate, but their refinement
+(positive/negative source pruning) was blocked.  This prevented CSVs from
+converging to their minimal, correct source sets even after they had been
+observed many times.  The gate was gating out useful structural updates, not
+just redundant formations.
+
+Moreover, the gate operated on a pattern signature that included \emph{all}
+active sources at once.  In an FSM, slightly different paths to the same
+transition (e.g.\ reaching $s_1$ from $s_0$ after previously having been in
+$s_3$) could hash to different keys, meaning the ``seen before'' count never
+reached the threshold for any pattern, keeping the information score near 1.0
+and rendering the gate ineffective in practice.
+
+\subsubsection*{Fix}
+
+A \texttt{use\_info\_gate} parameter was added to \texttt{Modeller}:
+
+\begin{lstlisting}[language=Python]
+def __init__(self, bsvs, use_info_gate=False):
+    ...
+    self.use_info_gate = use_info_gate
+\end{lstlisting}
+
+And in \texttt{step()}:
+\begin{lstlisting}[language=Python]
+if self.use_info_gate:
+    novel = info_gain > InformationTracker.UPDATE_THRESHOLD
+else:
+    novel = len(firing_dsvs) > 0
+\end{lstlisting}
+
+With \texttt{use\_info\_gate=False} (the default), the Modeller now learns on
+every step where at least one DSV fires — which is every genuine state
+transition.  The information tracker continues to run for logging purposes
+but no longer gates the learning cycle.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\subsection{Bug 5 — Active CSVs in Candidates Caused Unbounded Growth}
+
+\subsubsection*{Problem}
+
+Stage~2 (Initial Formation) constructs a \texttt{candidates} list: the set of
+state variables for which a new CSV might be created.  In the original code,
+this included not just the firing DSVs but also all currently active CSVs:
+
+\begin{lstlisting}[language=Python]
+candidates = list(firing_dsvs)
+for csv in self.csvs:
+    if csv.state == ACTIVE:
+        candidates.append(csv)   # BUG
+\end{lstlisting}
+
+The ``explained targets'' check was designed to prevent creating duplicate
+CSVs: if an existing \emph{active} CSV already has a given state variable as
+its target, that variable is considered explained and no new CSV is created for
+it.  However, an active CSV $C_k$ itself is only ``explained'' (excluded from
+the candidate list) if some \emph{other} CSV has $C_k$ as its \emph{target}
+and is also active.
+
+The result was an infinite chain of wrapper CSVs:
+\begin{itemize}[noitemsep]
+    \item Visit 1 to transition $(s_0, a) \to s_1$: creates $C_1$
+          (target $\texttt{in\_s0\_D}$) and $C_2$ (target $\texttt{in\_s1\_A}$).
+    \item Visit 2: $C_1$ and $C_2$ are ACTIVE and appear in candidates.
+          Neither is explained (nothing targets $C_1$ or $C_2$ yet).
+          Creates $C_3$ (target $C_1$) and $C_4$ (target $C_2$).
+    \item Visit 3: $C_3$ and $C_4$ are ACTIVE and appear in candidates.
+          Creates $C_5$ (target $C_3$) and $C_6$ (target $C_4$).
+    \item \ldots one new layer per visit, indefinitely.
+\end{itemize}
+
+This is the direct cause of the observation that ``learning is always 1''
+(specifically: at least one new CSV is created on every single step of every
+episode, forever).
+
+\subsubsection*{Fix}
+
+Active CSVs are removed from the candidate list.  DSV firings are the events
+that require explanation; active CSVs \emph{are} the explanations, not new
+events:
+
+\begin{lstlisting}[language=Python]
+# candidates: only DSV firings.  Active CSVs are already explanations,
+# not events that need explaining.
+candidates = list(firing_dsvs)
+\end{lstlisting}
+
+Active CSVs are still included in \texttt{\_active\_sources()} so they
+contribute as contextual sources when a new CSV is formed.  They simply no
+longer trigger new CSV creation themselves.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Effect on Learning Dynamics}
+
+\subsection{Expected Behaviour After Fixes}
+
+Consider a single transition $(s_i, \text{action}) \to s_j$.  When this
+transition occurs:
+\begin{itemize}[noitemsep]
+    \item \texttt{in\_s$i$\_D} fires (deactivation of source state).
+    \item \texttt{in\_s$j$\_A} fires (activation of destination state).
+\end{itemize}
+
+On the \textbf{first visit}, neither DSV is explained by any existing CSV.  Two
+new CSVs are created --- one targeting \texttt{in\_s$i$\_D}, one targeting
+\texttt{in\_s$j$\_A}.  Both receive the same positive-source list (the full
+active context at that moment).
+
+On every \textbf{subsequent visit} to the same transition, both CSVs evaluate
+to ACTIVE (sources satisfied, targets active).  Their targets appear in
+\texttt{explained\_targets}, so no new CSVs are created.  The Modeller's
+response is \emph{zero new CSVs} --- convergence.
+
+The total CSV count therefore stabilises at $2 \times |\mathcal{T}|$, where
+$|\mathcal{T}|$ is the number of unique transitions the agent has visited.  For
+a 5-state FSM with 8 non-trivial transitions, the expected final count is
+$2 \times 8 = 16$ CSVs.
+
+\subsection{Empirical Results}
+
+Table~\ref{tab:ep20} shows the results of a 20-episode run on the 5-state FSM
+(auto mode, $\theta$ gate disabled).
+
+\begin{table}[h]
+\centering
+\caption{20-episode run results on the 5-state FSM.}
+\label{tab:ep20}
+\begin{tabular}{ll}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Episodes completed & 20 \\
+Avg.\ steps to goal & 10.1 \\
+Total CSVs learned & \textbf{16} \\
+Transition coverage & \textbf{8 / 8 (100\%)} \\
+Novel saves per transition & Exactly 1 (first visit only) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The learned CSV count of 16 matches the theoretical prediction exactly.
+Every one of the 8 non-trivial transitions was visited at least once, and each
+visit beyond the first produced zero new CSVs.  This confirms that the
+Modeller correctly converges after the fixes.
+
+\subsection{Structure of Learned CSVs}
+
+Inspecting the 16 learned CSVs reveals a consistent pattern.  For the
+transition $(s_0, a) \to s_1$, the two learned CSVs are:
+
+\begin{itemize}[noitemsep]
+    \item $C_1$: \textbf{target} \texttt{in\_s0\_D}, \quad \textbf{sources}
+          $\{\texttt{in\_s0\_D},\ \texttt{in\_s1},\ \texttt{in\_s1\_A},\ \texttt{did\_a}\}$
+    \item $C_2$: \textbf{target} \texttt{in\_s1\_A}, \quad \textbf{sources}
+          $\{\texttt{in\_s0\_D},\ \texttt{in\_s1},\ \texttt{in\_s1\_A},\ \texttt{did\_a}\}$
+\end{itemize}
+
+Several observations are worth making:
+\begin{enumerate}[noitemsep]
+    \item The source set does \emph{not} contain \texttt{in\_s0}.  This is
+          because, at the time the Modeller processes the step, \texttt{in\_s0}
+          has already been updated to INACTIVE (the transition has occurred).
+          Only its deactivation DSV \texttt{in\_s0\_D} is ACTIVE.
+    \item The destination state BSV \texttt{in\_s1} \emph{is} present, as it
+          has just become ACTIVE.
+    \item \texttt{did\_a} is present as a source because the action BSV was
+          updated before the Modeller ran.  This is how the Modeller encodes
+          the action that caused the transition.
+    \item Both the deactivation of the origin (\texttt{in\_s0\_D}) and the
+          activation of the destination (\texttt{in\_s1\_A}) appear as sources
+          in \emph{both} CSVs, making the source sets identical.  The only
+          difference between $C_1$ and $C_2$ is their target.
+\end{enumerate}
+
+This redundancy is correct: both DSVs co-fire on the same transition, so both
+CSVs carry identical contextual information but explain different aspects of the
+event (``state $s_0$ left'' vs.\ ``state $s_1$ entered'').
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{The Planner Component}
+
+\subsection{Design and Motivation}
+
+The paper~\cite{erden2025} describes the Modeller and the Planner as a coupled
+system.  The Modeller builds a causal world model; the Planner reads that model
+and computes goal-directed action sequences.  In Phase~1, the Planner was never
+implemented: the agent acted randomly for the entire run, regardless of what had
+been learned.
+
+The Planner was implemented in \texttt{fsm\_planner.py} as a class
+\texttt{FSMPlanner} with three responsibilities:
+
+\begin{enumerate}[noitemsep]
+    \item \textbf{Transition extraction}: scan all learned CSVs and recover a
+          symbolic transition map $\hat{\delta}: (\text{state}, \text{action})
+          \to \text{state}$.
+    \item \textbf{Path search}: given the current state and goal, run
+          breadth-first search (BFS) over the learned $\hat{\delta}$ to find
+          the shortest known path.
+    \item \textbf{Action selection}: return the first action on the BFS path,
+          or \texttt{None} if no path is currently known (triggering a fallback
+          to random exploration).
+\end{enumerate}
+
+\subsection{Transition Extraction from CSVs}
+
+A CSV whose target is an \emph{activation} DSV \texttt{in\_s$j$\_A} encodes
+the fact that state $s_j$ became active.  Reading the positive sources of that
+CSV recovers:
+\begin{itemize}[noitemsep]
+    \item The \emph{source state}: identified by the deactivation DSV
+          \texttt{in\_s$i$\_D} present in the sources.
+    \item The \emph{action}: identified by \texttt{did\_a} or \texttt{did\_b}
+          present in the sources.
+\end{itemize}
+
+Together, $(s_i,\ \text{action}) \to s_j$ is extracted.  The extraction
+algorithm is:
+
+\begin{lstlisting}[language=Python]
+for csv in csvs:
+    tgt = csv.targets[0]
+    if tgt.name ends with "_A" and starts with "in_s":
+        dst_state = parse state from tgt.name
+        for s in csv.positive_sources:
+            if s.name ends with "_D" and starts with "in_s":
+                src_state = parse state from s.name
+            if s.name == "did_a": action = "a"
+            if s.name == "did_b": action = "b"
+        if src_state and action:
+            learned[(src_state, action)] = dst_state
+\end{lstlisting}
+
+\subsection{Breadth-First Search to Goal}
+
+Given the learned map $\hat{\delta}$, the Planner runs BFS from the current
+state, expanding all known transitions, until the goal state is reached or no
+reachable path exists.  If the goal is reachable, the Planner returns the first
+action on the shortest path.  If no path is known (the agent has not yet
+explored the necessary transitions), it returns \texttt{None}.
+
+\subsection{Explore-Then-Exploit Behaviour}
+
+In \texttt{fsm\_run.py}, the Planner is queried at every step:
+
+\begin{lstlisting}[language=Python]
+action, act_mode = get_action(manual, planner, current_state)
+\end{lstlisting}
+
+\begin{itemize}[noitemsep]
+    \item If the Planner returns a non-null action, it is used
+          (\texttt{act\_mode = "planned"}).
+    \item If the Planner returns \texttt{None} (no known path), a random
+          action is chosen (\texttt{act\_mode = "random"}).
+\end{itemize}
+
+Critically, the Planner is updated immediately after every Modeller step:
+\begin{lstlisting}[language=Python]
+modeller.step()
+planner.update(modeller.csvs)
+\end{lstlisting}
+
+This means the agent's behaviour transitions from exploratory (random) to
+goal-directed (planned) the moment it has learned enough transitions to
+construct a complete path.  There is no fixed ``exploration phase'' boundary;
+the shift happens organically as the Modeller accumulates knowledge.
+
+\subsection{Behaviour Comparison}
+
+Table~\ref{tab:behavior} contrasts the pre-fix (Phase~1) and post-fix
+(Phase~2) agent behaviour.
+
+\begin{table}[h]
+\centering
+\caption{Agent behaviour before and after fixes and Planner integration.}
+\label{tab:behavior}
+\begin{tabular}{p{4.5cm} p{4.5cm} p{4.5cm}}
+\toprule
+\textbf{Aspect} & \textbf{Phase 1 (before)} & \textbf{Phase 2 (after)} \\
+\midrule
+Action selection & Always random & BFS-planned when path known; random otherwise \\[4pt]
+Learning convergence & Never: CSVs added every step indefinitely & Converges: first visit saves 2 CSVs, all subsequent visits save 0 \\[4pt]
+CSV count & Unbounded growth & Stabilises at $2 \times |\mathcal{T}_{\text{visited}}|$ \\[4pt]
+Use of learned model & Model learned but never consulted & Model read at every step to plan \\[4pt]
+Information gate & Active ($\theta = 0.15$), blocked refinement & Disabled by default; all DSV firings trigger learning \\[4pt]
+Action DSVs & Generated spurious firings & Eliminated via \texttt{ActionBSV} \\[4pt]
+Negative connections & Triggered on ambiguous UNOBSERVED & Triggered on confirmed prediction failure INACTIVE \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Summary of Code Changes}
+
+Table~\ref{tab:changes} lists every file that was modified or created, with
+the specific change and its purpose.
+
+\begin{table}[h]
+\centering
+\caption{Summary of all code changes in Phase~2.}
+\label{tab:changes}
+\begin{tabular}{p{4cm} p{4.5cm} p{5cm}}
+\toprule
+\textbf{File} & \textbf{Change} & \textbf{Purpose} \\
+\midrule
+\texttt{environment\_States.py} &
+Added \texttt{ActionBSV} class &
+Prevent action variables from generating DSV firings (Bug~1) \\[4pt]
+
+\texttt{environment\_States.py} &
+Fixed \texttt{CSV.evaluate()}: \texttt{in (ACTIVE, UNOBSERVED)} $\to$ \texttt{== ACTIVE} &
+Correct CSV state inference (Bug~2) \\[4pt]
+
+\texttt{environment\_States.py} &
+Fixed negative connection trigger: \texttt{UNOBSERVED} $\to$ \texttt{INACTIVE} &
+Only add negative links on confirmed prediction failure (Bug~3) \\[4pt]
+
+\texttt{environment\_States.py} &
+Added \texttt{use\_info\_gate=False} to \texttt{Modeller} &
+Allow learning on every DSV firing; prevent gate blocking refinement (Bug~4) \\[4pt]
+
+\texttt{environment\_States.py} &
+Fixed \texttt{\_active\_sources()} to include active CSVs &
+Active CSVs contribute contextual sources for new CSV formation \\[4pt]
+
+\texttt{environment\_States.py} &
+Removed active CSVs from \texttt{candidates} in \texttt{step()} &
+Prevent unbounded CSV chain generation (Bug~5) \\[4pt]
+
+\texttt{environment\_States.py} &
+Fixed \texttt{reset\_episode()} to skip DSV reset for \texttt{ActionBSV} &
+Avoids attribute error since \texttt{ActionBSV} has no DSVs \\[4pt]
+
+\texttt{fsm\_run.py} &
+\texttt{make\_bsvs()} uses \texttt{ActionBSV} for \texttt{did\_a}/\texttt{did\_b} &
+Wires Bug~1 fix into the runner \\[4pt]
+
+\texttt{fsm\_run.py} &
+\texttt{get\_action()} accepts \texttt{planner} and \texttt{current\_state} &
+Returns planned action or random fallback with mode label \\[4pt]
+
+\texttt{fsm\_run.py} &
+\texttt{planner.update()} called after every \texttt{modeller.step()} &
+Planner always reflects latest learned model \\[4pt]
+
+\texttt{fsm\_run.py} &
+Added \texttt{LearningDisplay.save\_results()} &
+Writes transition table and CSV dump to \texttt{Ep20.txt} \\[4pt]
+
+\texttt{fsm\_planner.py} & New file: \texttt{FSMPlanner} class & Extracts learned transitions from CSVs; BFS to goal \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Discussion}
+
+\subsection{Why the Old Implementation Failed to Converge}
+
+The five bugs collectively produced a system that was learning the wrong things,
+in the wrong direction, without limit.  Action DSVs (Bug~1) injected noise into
+every learning step.  The faulty evaluation logic (Bug~2) prevented CSVs from
+ever reaching a definitive ACTIVE state reliably, meaning the
+\texttt{explained\_targets} mechanism never fired correctly.  Because CSVs were
+effectively never ACTIVE, every transition looked unexplained on every visit,
+and the active-CSV-candidates loop (Bug~5) compounded this into an
+ever-growing chain.  The information gate (Bug~4) added a further layer of
+inconsistency: sometimes blocking learning entirely, sometimes allowing
+it. The negative-connection trigger (Bug~3), while less impactful in isolation,
+could in principle cause over-constrained CSVs that falsely predict INACTIVE
+when sources are satisfied.
+
+None of these defects caused crashes --- the code ran, the display updated, the
+agent moved --- which made them difficult to detect without a deliberate audit
+against the paper's specification.  This underscores the value of theory-driven
+testing over output-driven testing for this class of symbolic learning systems.
+
+\subsection{Implications for Scaling}
+
+The confirmed correct behaviour on the 5-state FSM establishes a solid
+foundation.  Two immediate directions are now unambiguous:
+
+\begin{enumerate}[noitemsep]
+    \item \textbf{Completeness under random exploration}: a random agent will
+          eventually visit all transitions, but may take many episodes to do so.
+          An explicit \emph{curiosity} mechanism that prioritises unvisited
+          transitions would reduce the episodes-to-convergence.
+    \item \textbf{Planner quality vs.\ coverage}: the BFS Planner returns a
+          correct path only over \emph{learned} transitions.  Until all
+          transitions are known, gaps in the map force random fallback.
+          The interaction between exploration completeness and plan quality is
+          the central dynamic to study in more complex environments.
+\end{enumerate}
+
+The 10-state FSM variant is the natural next benchmark.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusion}
+
+This report identified five concrete defects in the Phase~1 Modeller
+implementation, traced each to a specific divergence from the paper's
+specification, and described the fixes applied.  After correction, the Modeller
+exhibits the theoretically expected convergence behaviour: exactly two CSVs are
+created per unique transition on first visit, and zero thereafter.  The 5-state
+FSM trial confirmed 100\% transition coverage and a final CSV count of 16,
+matching the analytic prediction of $2 \times 8 = 16$.
+
+The Planner was additionally implemented and integrated into the run loop.
+The agent now shifts organically from random exploration to goal-directed
+navigation as its learned transition map grows, without any hard-coded phase
+boundary.  Together, these contributions close the gap between the theoretical
+framework of~\cite{erden2025} and a running, verifiably correct implementation.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{plain}
+\begin{thebibliography}{9}
+
+\bibitem{erden2025}
+Z.~D.~Erden and B.~Faltings,
+``Foundations of a Developmental Design Paradigm for Integrated Continual
+Learning, Deliberative Behavior, and Comprehensibility,''
+\emph{IEEE Transactions on Emerging Topics in Computational Intelligence},
+2025.
+\href{https://doi.org/10.1109/TETCI.2025.3628744}{doi:10.1109/TETCI.2025.3628744}
+
+\bibitem{minigrid}
+M.~Chevalier-Boisvert et al.,
+``Minigrid \& Miniworld: Modular \& Customizable Reinforcement Learning
+Environments for Goal-Oriented Tasks,''
+\emph{NeurIPS Datasets and Benchmarks Track}, 2023.
+
+\end{thebibliography}
+
+\end{document}
