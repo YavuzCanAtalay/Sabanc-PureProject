@@ -3,6 +3,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from matplotlib.widgets import Button as MplButton
 from fsm_env import FSMEnv, render_fsm
 from environment_States import BSV, ActionBSV, StateVariable, Modeller
 from fsm_planner import FSMPlanner
@@ -21,12 +22,36 @@ def make_bsvs(size):
 
 def update_bsvs(bsvs, env):
     S = StateVariable
-    for i in range(env.size):
-        bsvs[f"in_s{i}"].update(
-            S.ACTIVE if env.state == f"s{i}" else S.INACTIVE
-        )
+    for state_name in env.STATES:
+        key = f"in_{state_name}"
+        if key in bsvs:
+            bsvs[key].update(S.ACTIVE if env.state == state_name else S.INACTIVE)
     bsvs["did_a"].update(S.ACTIVE if env.prev_action == "a" else S.INACTIVE)
     bsvs["did_b"].update(S.ACTIVE if env.prev_action == "b" else S.INACTIVE)
+
+
+# ── state removal cleanup ─────────────────────────────────────────────────────
+
+def remove_state_cleanup(state_name, bsvs, modeller, planner):
+    """Remove BSV + purge CSVs referencing the deleted state, then re-sync planner."""
+    key = f"in_{state_name}"
+    if key not in bsvs:
+        return
+    bsv      = bsvs[key]
+    dead_ids = {id(bsv), id(bsv.activation_dsv), id(bsv.deactivation_dsv)}
+
+    def references_dead(csv):
+        all_svs = csv.positive_sources + csv.negative_sources + csv.targets
+        return any(id(sv) in dead_ids for sv in all_svs)
+
+    modeller.csvs = [c for c in modeller.csvs if not references_dead(c)]
+    del bsvs[key]
+
+    modeller.graph.G.clear()
+    for csv in modeller.csvs:
+        modeller.graph.add_csv(csv)
+
+    planner.update(modeller.csvs)
 
 
 # ── human-readable learning display ──────────────────────────────────────────
@@ -40,9 +65,10 @@ class LearningDisplay:
     """
 
     def __init__(self, env):
-        self.env      = env
-        self.counts   = {}   # (src, action, dst) -> times traversed
-        self.novel    = set()  # (src, action, dst) that triggered CSV creation
+        self.env       = env
+        self.counts    = {}   # (src, action, dst) -> times traversed
+        self.novel     = set()  # (src, action, dst) that triggered CSV creation
+        self.deletions = []   # list of deletion event dicts
 
         self.fig, self.ax = plt.subplots(figsize=(7, 8))
         self.fig.canvas.manager.set_window_title("Modeller — What I've Learned")
@@ -54,6 +80,53 @@ class LearningDisplay:
         self.counts[key] = self.counts.get(key, 0) + 1
         if is_novel:
             self.novel.add(key)
+
+    def record_deletion(self, state_name, ep, step,
+                        trans_before, trans_after,
+                        csvs_before, csvs_after):
+        """Snapshot a state-removal event for inclusion in the saved report."""
+        # Classify which arcs changed
+        rerouted = []   # (src, act, old_dst, new_dst)
+        dropped  = []   # (src, act, old_dst)   — arc simply disappeared
+        for (src, act), old_dst in trans_before.items():
+            if src == state_name:
+                continue   # outgoing arcs of the removed state itself
+            if old_dst != state_name:
+                continue   # arc didn't touch the removed state
+            new_dst = trans_after.get((src, act))
+            if new_dst:
+                rerouted.append((src, act, old_dst, new_dst))
+            else:
+                dropped.append((src, act, old_dst))
+
+        # Outgoing arcs of the removed state (absorbed by short-circuit)
+        absorbed = sorted(
+            [(act, dst) for (src, act), dst in trans_before.items()
+             if src == state_name],
+            key=lambda x: x[0]
+        )
+
+        # Learned-transition coverage after deletion
+        post_trans = sorted(
+            {(s, a, t) for (s, a), t in trans_after.items() if s != t},
+            key=lambda x: (int(x[0][1:]), x[1])
+        )
+        learned_after = sum(
+            1 for (s, a, t) in post_trans if self.counts.get((s, a, t), 0) > 0
+        )
+
+        self.deletions.append({
+            "state":          state_name,
+            "ep":             ep,
+            "step":           step,
+            "rerouted":       sorted(rerouted, key=lambda x: (int(x[0][1:]), x[1])),
+            "dropped":        sorted(dropped,  key=lambda x: (int(x[0][1:]), x[1])),
+            "absorbed":       absorbed,
+            "csvs_before":    csvs_before,
+            "csvs_after":     csvs_after,
+            "post_trans":     post_trans,
+            "learned_after":  learned_after,
+        })
 
     def save_results(self, filename, modeller, n_episodes, total_steps, size):
         all_trans = sorted(
@@ -94,6 +167,55 @@ class LearningDisplay:
             if neg:
                 lines.append(f"    neg src : {neg}")
         lines.append("")
+
+        # ── state deletions ───────────────────────────────────────────────────
+        if self.deletions:
+            lines.append("=" * 60)
+            lines.append(" State Deletions")
+            lines.append("=" * 60)
+            for i, d in enumerate(self.deletions, 1):
+                lines.append(f"  [{i}] Removed: {d['state']}"
+                             f"   |   Episode {d['ep']}, Step {d['step']}")
+                lines.append(f"       CSVs: {d['csvs_before']} → {d['csvs_after']}"
+                             f"  (−{d['csvs_before'] - d['csvs_after']} purged)")
+
+                if d["absorbed"]:
+                    lines.append("")
+                    lines.append("       Outgoing arcs absorbed (short-circuit source):")
+                    for act, dst in d["absorbed"]:
+                        lines.append(f"         {d['state']} --[{act}]--> {dst}")
+
+                if d["rerouted"]:
+                    lines.append("")
+                    lines.append("       Incoming arcs rerouted:")
+                    for src, act, old_dst, new_dst in d["rerouted"]:
+                        lines.append(
+                            f"         {src} --[{act}]--> {old_dst}"
+                            f"   =>   {src} --[{act}]--> {new_dst}"
+                        )
+
+                if d["dropped"]:
+                    lines.append("")
+                    lines.append("       Incoming arcs DROPPED (no valid successor):")
+                    for src, act, old_dst in d["dropped"]:
+                        lines.append(f"         {src} --[{act}]--> {old_dst}  [removed]")
+
+                # post-deletion transition map
+                lines.append("")
+                lines.append("       Post-deletion transition map:")
+                for src, act, dst in d["post_trans"]:
+                    lines.append(f"         {src} --[{act}]--> {dst}")
+
+                # post-deletion learning coverage
+                n_post = len(d["post_trans"])
+                n_lrn  = d["learned_after"]
+                pct    = n_lrn / n_post * 100 if n_post else 0
+                lines.append("")
+                lines.append(f"       Learning coverage after deletion: "
+                             f"{n_lrn}/{n_post} transitions visited ({pct:.0f}%)")
+                lines.append("")
+                lines.append("  " + "-" * 56)
+
         lines.append("=" * 60)
 
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), filename + ".txt")
@@ -264,12 +386,88 @@ def run(n_episodes=20):
 
     fig_fsm, ax_fsm = plt.subplots(figsize=(6, 8))
     fig_fsm.canvas.manager.set_window_title(f"FSM ({size} states) — current state")
+    fig_fsm.subplots_adjust(bottom=0.12)   # room for buttons
+
+    # ── Stop / Resume buttons ─────────────────────────────────────────────────
+    ax_btn_stop   = fig_fsm.add_axes([0.10, 0.02, 0.35, 0.06])
+    ax_btn_resume = fig_fsm.add_axes([0.55, 0.02, 0.35, 0.06])
+    btn_stop      = MplButton(ax_btn_stop,   "⏸  Stop / Edit")
+    btn_resume    = MplButton(ax_btn_resume, "▶  Resume")
+
+    editor_state = {"paused": False, "ep": 1, "do_reset": False}
+
+    def on_stop(_event):
+        editor_state["paused"]   = True
+        editor_state["do_reset"] = True   # actual reset happens after current step
+        render_fsm(env, ax=ax_fsm,
+                   title="[EDIT MODE] Click a purple node to remove it",
+                   edit_mode=True)
+        fig_fsm.canvas.draw()
+        fig_fsm.canvas.flush_events()
+
+    def on_resume(_event):
+        editor_state["paused"] = False
+        render_fsm(env, ax=ax_fsm,
+                   title=f"[{mode_label}] Episode {editor_state['ep']}  |  Resumed",
+                   edit_mode=False)
+        fig_fsm.canvas.draw()
+        fig_fsm.canvas.flush_events()
+
+    def on_node_click(event):
+        if not editor_state["paused"]:
+            return
+        if event.inaxes != ax_fsm:
+            return
+        if event.xdata is None or event.ydata is None:
+            return
+
+        # Find nearest intermediate node in the fixed-layout coordinate space
+        best_node = None
+        best_dist = float("inf")
+        for sname, (x, y) in env._pos.items():
+            if sname not in env.STATES:
+                continue
+            if sname in (env.INITIAL, env.FINAL):
+                continue
+            dist = (event.xdata - x) ** 2 + (event.ydata - y) ** 2
+            if dist < best_dist:
+                best_dist = dist
+                best_node = sname
+
+        if best_node is None or best_dist > 0.35:
+            return
+
+        # Snapshot before modification
+        trans_before = dict(env._transitions)
+        csvs_before  = len(modeller.csvs)
+
+        removed = env.remove_state(best_node)
+        if removed:
+            remove_state_cleanup(best_node, bsvs, modeller, planner)
+            display.record_deletion(
+                best_node, editor_state["ep"], env.steps,
+                trans_before, dict(env._transitions),
+                csvs_before, len(modeller.csvs),
+            )
+            print(f"\n  [EDIT] Removed state {best_node}  "
+                  f"(CSVs remaining: {len(modeller.csvs)})")
+            render_fsm(env, ax=ax_fsm,
+                       title=f"[EDIT MODE] Removed {best_node} — click more or Resume",
+                       edit_mode=True)
+            display.refresh(len(modeller.csvs), editor_state["ep"], env.steps)
+            fig_fsm.canvas.draw()
+            fig_fsm.canvas.flush_events()
+
+    btn_stop.on_clicked(on_stop)
+    btn_resume.on_clicked(on_resume)
+    fig_fsm.canvas.mpl_connect("button_press_event", on_node_click)
 
     display  = LearningDisplay(env)
 
     total_steps = 0
 
     for ep in range(1, n_episodes + 1):
+        editor_state["ep"] = ep
         env.reset()
         modeller.reset_episode()
 
@@ -288,6 +486,25 @@ def run(n_episodes=20):
             print("  (enter 'a' or 'b' at each step)")
 
         while True:
+            # ── pause spin-loop: use flush_events+sleep so Resume on fig_fsm ──
+            # is processed correctly.  plt.pause() acts on the matplotlib      ──
+            # "active" figure which may be display.fig, not fig_fsm.           ──
+            while editor_state["paused"]:
+                fig_fsm.canvas.flush_events()
+                time.sleep(0.05)
+
+            # ── reset agent to initial state if Stop was clicked ─────────────
+            if editor_state["do_reset"]:
+                editor_state["do_reset"] = False
+                env.reset()
+                modeller.reset_episode()
+                update_bsvs(bsvs, env)
+                render_fsm(env, ax=ax_fsm,
+                           title=f"[{mode_label}] Episode {ep}  |  Resumed — state: {env.state}")
+                fig_fsm.canvas.draw()
+                fig_fsm.canvas.flush_events()
+                modeller.step()   # re-seed modeller at initial state
+
             prev_state        = env.state
             action, act_mode  = get_action(manual, planner, prev_state)
             new_state, done   = env.step(action)

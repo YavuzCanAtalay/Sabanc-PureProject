@@ -51,13 +51,52 @@ class FSMEnv:
 
     def __init__(self, size=10):
         assert size in (5, 10), "size must be 5 or 10"
-        self.size        = size
-        self.FINAL       = "s4" if size == 5 else "s9"
-        self.STATES      = [f"s{i}" for i in range(size)]
-        self._transitions = _TRANSITIONS_5 if size == 5 else _TRANSITIONS_10
-        self.state       = self.INITIAL
-        self.prev_action = None
-        self.steps       = 0
+        self.size         = size
+        self.FINAL        = "s4" if size == 5 else "s9"
+        self.STATES       = [f"s{i}" for i in range(size)]
+        self._transitions = dict(_TRANSITIONS_5 if size == 5 else _TRANSITIONS_10)
+        self.state        = self.INITIAL
+        self.prev_action  = None
+        self.steps        = 0
+        self._pos         = _POS_5 if size == 5 else _POS_10   # fixed layout
+
+    def remove_state(self, state):
+        """
+        Remove an intermediate state.  Incoming transitions are short-circuited:
+        any arc  Z --[act]--> state  is redirected to  state --[act]--> successor.
+        Returns True on success, False if the state cannot be removed.
+        """
+        if state not in self.STATES:
+            return False
+        if state == self.INITIAL or state == self.FINAL:
+            return False
+
+        # Successors of the removed state (what it would have gone to)
+        successors = {}
+        for action in self.ACTIONS:
+            dst = self._transitions.get((state, action))
+            if dst and dst != state:
+                successors[action] = dst
+
+        new_trans = {}
+        for (src, act), dst in self._transitions.items():
+            if src == state:
+                continue                          # drop outgoing arcs
+            if dst == state:
+                rerouted = successors.get(act)
+                if rerouted:
+                    new_trans[(src, act)] = rerouted   # short-circuit
+                # else arc is simply dropped
+            else:
+                new_trans[(src, act)] = dst
+
+        self._transitions = new_trans
+        self.STATES = [s for s in self.STATES if s != state]
+        self.size   = len(self.STATES)
+
+        if self.state == state:          # if agent was on the removed node
+            self.state = self.INITIAL
+        return True
 
     def reset(self):
         self.state       = self.INITIAL
@@ -91,11 +130,11 @@ def _build_graph(transitions):
     return G
 
 
-def render_fsm(env, ax=None, title=""):
+def render_fsm(env, ax=None, title="", edit_mode=False):
     """Draw the FSM with the current state highlighted in red."""
-    transitions = env._transitions
-    pos         = _POS_5 if env.size == 5 else _POS_10
-    G           = _build_graph(transitions)
+    transitions   = env._transitions
+    pos           = env._pos            # fixed layout — doesn't change after removal
+    G             = _build_graph(transitions)
     current_state = env.state
 
     standalone = ax is None
@@ -105,19 +144,29 @@ def render_fsm(env, ax=None, title=""):
 
     ax.clear()
 
+    _EDIT_COLOR = "#8e44ad"   # purple — clickable in edit mode
+
     node_colors = []
+    node_sizes  = []
     for n in G.nodes:
-        if n == current_state:
+        if edit_mode and n not in (env.FINAL, FSMEnv.INITIAL):
+            node_colors.append(_EDIT_COLOR)
+            node_sizes.append(1400)
+        elif n == current_state:
             node_colors.append(_COLORS["current"])
+            node_sizes.append(1400)
         elif n == env.FINAL:
             node_colors.append(_COLORS["final"])
+            node_sizes.append(1200)
         elif n == FSMEnv.INITIAL:
             node_colors.append(_COLORS["initial"])
+            node_sizes.append(1200)
         else:
             node_colors.append(_COLORS["intermediate"])
+            node_sizes.append(1200)
 
     nx.draw_networkx_nodes(G, pos, ax=ax, node_color=node_colors,
-                           node_size=1200, alpha=0.92)
+                           node_size=node_sizes, alpha=0.92)
     nx.draw_networkx_labels(G, pos, ax=ax, font_size=9, font_weight="bold",
                             font_color="white")
 
@@ -142,16 +191,32 @@ def render_fsm(env, ax=None, title=""):
 
     from matplotlib.patches import Patch
     from matplotlib.lines import Line2D
-    legend = [
-        Patch(color=_COLORS["current"],      label=f"current ({current_state})"),
-        Patch(color=_COLORS["initial"],       label="initial (s0)"),
-        Patch(color=_COLORS["final"],         label=f"final ({env.FINAL})"),
-        Patch(color=_COLORS["intermediate"],  label="intermediate"),
-        Line2D([0],[0], color="#2c3e50", lw=2,                label="action a"),
-        Line2D([0],[0], color="#c0392b", lw=2, linestyle="--", label="action b"),
-    ]
+    if edit_mode:
+        legend = [
+            Patch(color=_EDIT_COLOR,             label="click to remove"),
+            Patch(color=_COLORS["initial"],       label="initial (locked)"),
+            Patch(color=_COLORS["final"],         label="final (locked)"),
+            Line2D([0],[0], color="#2c3e50", lw=2,                label="action a"),
+            Line2D([0],[0], color="#c0392b", lw=2, linestyle="--", label="action b"),
+        ]
+    else:
+        legend = [
+            Patch(color=_COLORS["current"],      label=f"current ({current_state})"),
+            Patch(color=_COLORS["initial"],       label="initial (s0)"),
+            Patch(color=_COLORS["final"],         label=f"final ({env.FINAL})"),
+            Patch(color=_COLORS["intermediate"],  label="intermediate"),
+            Line2D([0],[0], color="#2c3e50", lw=2,                label="action a"),
+            Line2D([0],[0], color="#c0392b", lw=2, linestyle="--", label="action b"),
+        ]
     ax.legend(handles=legend, loc="lower right", fontsize=7)
-    ax.set_title(title or f"FSM  |  current: {current_state}", fontsize=11)
+
+    if edit_mode:
+        ax.set_title("✏  EDIT MODE — click a purple node to remove it",
+                     fontsize=10, color="#8e44ad", fontweight="bold")
+        ax.set_facecolor("#fdf6ff")
+    else:
+        ax.set_title(title or f"FSM  |  current: {current_state}", fontsize=11)
+        ax.set_facecolor("white")
     ax.axis("off")
 
     if standalone:

@@ -1,0 +1,323 @@
+yavuz@YavuzMSI:~/Desktop/ProjectPure/PureProject/Minigrid/Pure$ python3 fsm_run.py
+
+======================================================
+ FSM Learning Environment
+======================================================
+ FSM size:
+   1 —  5 states  (simple:  s0 → s1..s3 → s4)
+   2 — 10 states  (complex: s0 → s1..s8 → s9)
+======================================================
+ Choose [1/2]: 2
+======================================================
+ Agent mode:
+   1 — Agent acts randomly (automatic)
+   2 — You control each action  (manual)
+======================================================
+ Choose [1/2]: 1
+/usr/lib/python3.8/tkinter/__init__.py:814: UserWarning: Glyph 9208 (\N{DOUBLE VERTICAL BAR}) missing from current font.
+  func(*args)
+fsm_run.py:477: UserWarning: Glyph 9208 (\N{DOUBLE VERTICAL BAR}) missing from current font.
+  fig_fsm.canvas.draw()
+
+======================================================
+ [AUTO] Episode  1  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s2_A) seen 1x → gain=1.00 → LEARNING
+  s0 --[b]--> s2  [random]  [+2 pattern(s) saved — total: 2]
+[info] pattern=(in_s2_D, in_s5_A) seen 1x → gain=1.00 → LEARNING
+  s2 --[b]--> s5  [random]  [+2 pattern(s) saved — total: 4]
+[info] pattern=(in_s2_A, in_s5_D) seen 1x → gain=1.00 → LEARNING
+  s5 --[b]--> s2  [random]  [+2 pattern(s) saved — total: 6]
+[info] pattern=(in_s2_D, in_s3_A) seen 1x → gain=1.00 → LEARNING
+  s2 --[a]--> s3  [random]  [+2 pattern(s) saved — total: 8]
+[info] pattern=(in_s3_D, in_s6_A) seen 1x → gain=1.00 → LEARNING
+  s3 --[a]--> s6  [random]  [+2 pattern(s) saved — total: 10]
+[info] pattern=(in_s4_A, in_s6_D) seen 1x → gain=1.00 → LEARNING
+  s6 --[b]--> s4  [random]  [+2 pattern(s) saved — total: 12]
+[info] pattern=(in_s4_D, in_s6_A) seen 1x → gain=1.00 → LEARNING
+  s4 --[a]--> s6  [random]  [+2 pattern(s) saved — total: 14]
+[info] pattern=(in_s6_D, in_s8_A) seen 1x → gain=1.00 → LEARNING
+  s6 --[a]--> s8  [random]  [+2 pattern(s) saved — total: 16]
+[info] pattern=(in_s8_D, in_s9_A) seen 1x → gain=1.00 → LEARNING
+  s8 --[a]--> s9  [random]  *** GOAL ***
+  steps: 9  |  CSVs: 18
+
+======================================================
+ [AUTO] Episode  2  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s2_A) seen 1x → gain=1.00 → LEARNING
+  s0 --[b]--> s2  [planned]
+[info] pattern=(in_s2_D, in_s3_A) seen 1x → gain=1.00 → LEARNING
+  s2 --[a]--> s3  [planned]
+[info] pattern=(in_s3_D, in_s6_A) seen 1x → gain=1.00 → LEARNING
+  s3 --[a]--> s6  [planned]
+[info] pattern=(in_s6_D, in_s8_A) seen 1x → gain=1.00 → LEARNING
+  s6 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 1x → gain=1.00 → LEARNING
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 5  |  CSVs: 18
+
+======================================================
+ [AUTO] Episode  3  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s2_A) seen 2x → gain=0.50 → LEARNING
+  s0 --[b]--> s2  [planned]
+[info] pattern=(in_s2_D, in_s3_A) seen 2x → gain=0.50 → LEARNING
+  s2 --[a]--> s3  [planned]
+[info] pattern=(in_s3_D, in_s6_A) seen 2x → gain=0.50 → LEARNING
+  s3 --[a]--> s6  [planned]
+[info] pattern=(in_s6_D, in_s8_A) seen 2x → gain=0.50 → LEARNING
+/usr/lib/python3.8/tkinter/__init__.py:1892: UserWarning: Glyph 9208 (\N{DOUBLE VERTICAL BAR}) missing from current font.
+  return self.func(*args)
+  s6 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 2x → gain=0.50 → LEARNING
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 5  |  CSVs: 18
+fsm_run.py:405: UserWarning: Glyph 9208 (\N{DOUBLE VERTICAL BAR}) missing from current font.
+  fig_fsm.canvas.draw()
+
+======================================================
+ [AUTO] Episode  4  |  start: s0
+======================================================
+
+  [EDIT] Removed state s2  (CSVs remaining: 10)
+fsm_run.py:458: UserWarning: Glyph 9208 (\N{DOUBLE VERTICAL BAR}) missing from current font.
+  fig_fsm.canvas.draw()
+fsm_run.py:413: UserWarning: Glyph 9208 (\N{DOUBLE VERTICAL BAR}) missing from current font.
+  fig_fsm.canvas.draw()
+fsm_run.py:504: UserWarning: Glyph 9208 (\N{DOUBLE VERTICAL BAR}) missing from current font.
+  fig_fsm.canvas.draw()
+[info] pattern=(in_s0_D, in_s5_A) seen 1x → gain=1.00 → LEARNING
+  s0 --[b]--> s5  [random]  [+2 pattern(s) saved — total: 12]
+  s5 --[b]--> s5  [random]
+  s5 --[b]--> s5  [random]
+  s5 --[b]--> s5  [random]
+  s5 --[b]--> s5  [random]
+  s5 --[b]--> s5  [random]
+  s5 --[b]--> s5  [random]
+  s5 --[b]--> s5  [random]
+[info] pattern=(in_s5_D, in_s7_A) seen 1x → gain=1.00 → LEARNING
+  s5 --[a]--> s7  [random]  [+2 pattern(s) saved — total: 14]
+[info] pattern=(in_s5_A, in_s7_D) seen 1x → gain=1.00 → LEARNING
+  s7 --[b]--> s5  [random]  [+2 pattern(s) saved — total: 16]
+[info] pattern=(in_s5_D, in_s7_A) seen 1x → gain=1.00 → LEARNING
+  s5 --[a]--> s7  [random]
+[info] pattern=(in_s7_D, in_s8_A) seen 1x → gain=1.00 → LEARNING
+  s7 --[a]--> s8  [random]  [+2 pattern(s) saved — total: 18]
+[info] pattern=(in_s8_D, in_s9_A) seen 3x → gain=0.33 → LEARNING
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 13  |  CSVs: 18
+
+======================================================
+ [AUTO] Episode  5  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s5_A) seen 1x → gain=1.00 → LEARNING
+  s0 --[b]--> s5  [planned]
+[info] pattern=(in_s5_D, in_s7_A) seen 2x → gain=0.50 → LEARNING
+  s5 --[a]--> s7  [planned]
+[info] pattern=(in_s7_D, in_s8_A) seen 1x → gain=1.00 → LEARNING
+  s7 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 4x → gain=0.25 → LEARNING
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 4  |  CSVs: 18
+
+======================================================
+ [AUTO] Episode  6  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s5_A) seen 2x → gain=0.50 → LEARNING
+  s0 --[b]--> s5  [planned]
+[info] pattern=(in_s5_D, in_s7_A) seen 3x → gain=0.33 → LEARNING
+  s5 --[a]--> s7  [planned]
+[info] pattern=(in_s7_D, in_s8_A) seen 2x → gain=0.50 → LEARNING
+  s7 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 5x → gain=0.20 → LEARNING
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 4  |  CSVs: 18
+
+======================================================
+ [AUTO] Episode  7  |  start: s0
+======================================================
+
+  [EDIT] Removed state s5  (CSVs remaining: 12)
+[info] pattern=(in_s0_D, in_s1_A) seen 1x → gain=1.00 → LEARNING
+  s0 --[a]--> s1  [random]  [+2 pattern(s) saved — total: 14]
+[info] pattern=(in_s1_D, in_s3_A) seen 1x → gain=1.00 → LEARNING
+  s1 --[a]--> s3  [random]  [+2 pattern(s) saved — total: 16]
+[info] pattern=(in_s3_D, in_s6_A) seen 3x → gain=0.33 → LEARNING
+  s3 --[a]--> s6  [planned]
+[info] pattern=(in_s6_D, in_s8_A) seen 3x → gain=0.33 → LEARNING
+  s6 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 6x → gain=0.17 → LEARNING
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 5  |  CSVs: 16
+
+======================================================
+ [AUTO] Episode  8  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 1x → gain=1.00 → LEARNING
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s3_A) seen 1x → gain=1.00 → LEARNING
+  s1 --[a]--> s3  [planned]
+[info] pattern=(in_s3_D, in_s6_A) seen 4x → gain=0.25 → LEARNING
+  s3 --[a]--> s6  [planned]
+[info] pattern=(in_s6_D, in_s8_A) seen 4x → gain=0.25 → LEARNING
+  s6 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 7x → gain=0.14 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 5  |  CSVs: 16
+
+======================================================
+ [AUTO] Episode  9  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 2x → gain=0.50 → LEARNING
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s3_A) seen 2x → gain=0.50 → LEARNING
+  s1 --[a]--> s3  [planned]
+[info] pattern=(in_s3_D, in_s6_A) seen 5x → gain=0.20 → LEARNING
+  s3 --[a]--> s6  [planned]
+[info] pattern=(in_s6_D, in_s8_A) seen 5x → gain=0.20 → LEARNING
+  s6 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 8x → gain=0.12 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 5  |  CSVs: 16
+
+======================================================
+ [AUTO] Episode 10  |  start: s0
+======================================================
+
+  [EDIT] Removed state s3  (CSVs remaining: 12)
+[info] pattern=(in_s0_D, in_s1_A) seen 3x → gain=0.33 → LEARNING
+  s0 --[a]--> s1  [random]
+[info] pattern=(in_s1_D, in_s4_A) seen 1x → gain=1.00 → LEARNING
+  s1 --[b]--> s4  [random]  [+2 pattern(s) saved — total: 14]
+[info] pattern=(in_s4_D, in_s6_A) seen 1x → gain=1.00 → LEARNING
+  s4 --[a]--> s6  [planned]
+[info] pattern=(in_s6_D, in_s8_A) seen 6x → gain=0.17 → LEARNING
+  s6 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 9x → gain=0.11 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 5  |  CSVs: 14
+
+======================================================
+ [AUTO] Episode 11  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 4x → gain=0.25 → LEARNING
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s4_A) seen 1x → gain=1.00 → LEARNING
+  s1 --[b]--> s4  [planned]
+[info] pattern=(in_s4_D, in_s6_A) seen 2x → gain=0.50 → LEARNING
+  s4 --[a]--> s6  [planned]
+[info] pattern=(in_s6_D, in_s8_A) seen 7x → gain=0.14 → skip
+  s6 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 10x → gain=0.10 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 5  |  CSVs: 14
+
+======================================================
+ [AUTO] Episode 12  |  start: s0
+======================================================
+
+  [EDIT] Removed state s6  (CSVs remaining: 8)
+[info] pattern=(in_s0_D, in_s1_A) seen 5x → gain=0.20 → LEARNING
+  s0 --[a]--> s1  [random]
+[info] pattern=(in_s1_D, in_s8_A) seen 1x → gain=1.00 → LEARNING
+  s1 --[a]--> s8  [random]  [+2 pattern(s) saved — total: 10]
+[info] pattern=(in_s8_D, in_s9_A) seen 11x → gain=0.09 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ [AUTO] Episode 13  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 6x → gain=0.17 → LEARNING
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s8_A) seen 1x → gain=1.00 → LEARNING
+  s1 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 12x → gain=0.08 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ [AUTO] Episode 14  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 7x → gain=0.14 → skip
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s8_A) seen 2x → gain=0.50 → LEARNING
+  s1 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 13x → gain=0.08 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ [AUTO] Episode 15  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 8x → gain=0.12 → skip
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s8_A) seen 3x → gain=0.33 → LEARNING
+  s1 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 14x → gain=0.07 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ [AUTO] Episode 16  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 9x → gain=0.11 → skip
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s8_A) seen 4x → gain=0.25 → LEARNING
+  s1 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 15x → gain=0.07 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ [AUTO] Episode 17  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 10x → gain=0.10 → skip
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s8_A) seen 5x → gain=0.20 → LEARNING
+  s1 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 16x → gain=0.06 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ [AUTO] Episode 18  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 11x → gain=0.09 → skip
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s8_A) seen 6x → gain=0.17 → LEARNING
+  s1 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 17x → gain=0.06 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ [AUTO] Episode 19  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 12x → gain=0.08 → skip
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s8_A) seen 7x → gain=0.14 → skip
+  s1 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 18x → gain=0.06 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ [AUTO] Episode 20  |  start: s0
+======================================================
+[info] pattern=(in_s0_D, in_s1_A) seen 13x → gain=0.08 → skip
+  s0 --[a]--> s1  [planned]
+[info] pattern=(in_s1_D, in_s8_A) seen 8x → gain=0.12 → skip
+  s1 --[a]--> s8  [planned]
+[info] pattern=(in_s8_D, in_s9_A) seen 19x → gain=0.05 → skip
+  s8 --[a]--> s9  [planned]  *** GOAL ***
+  steps: 3  |  CSVs: 10
+
+======================================================
+ Done.  Episodes: 20  |  Avg steps to goal: 4.6  |  Final CSV count: 10
+======================================================
+
+  Results saved → /home/yavuz/Desktop/ProjectPure/PureProject/Minigrid/Pure/Ep20.txt
+
+Press Enter to close...

@@ -1,0 +1,411 @@
+============================================================
+  Report 3 — Node Deletion Analysis
+  FSM: 10-state (s0 → s9), AUTO mode, 20 episodes each
+  Two independent runs: TerminalOutput1.txt, TerminalOutput2.txt
+============================================================
+
+OVERVIEW
+--------
+Both runs started from the same 10-state FSM and the agent
+learned it from scratch using the Modeller + Planner framework.
+In each run the user removed intermediate nodes manually via
+the edit mode while the agent was running.  This report
+analyses what happened to the structure, learned CSVs, and
+agent behaviour after every such deletion.
+
+Run 1 had five deletions (s4, s3, s8, s7, s2) across twenty
+episodes.  Run 2 had four deletions (s2, s5, s3, s6), also
+across twenty episodes.  Both runs ended with a 3-step path
+to the goal.
+
+============================================================
+  RUN 1 — TerminalOutput1.txt
+============================================================
+
+BASELINE (Episodes 1–3, no deletions)
+--------------------------------------
+  Starting CSVs:  0
+  Final CSVs:     24
+  Avg steps:      17 (Ep1, random) → 5 (Eps 2–3, planned)
+
+  Episode 1 explored largely by random walk (17 steps) and
+  discovered 12 unique transitions, creating 2 CSVs each
+  (one for the state being left, one for the state being
+  entered) for a total of 24 CSVs.  From Episode 2 onward
+  the planner immediately found the optimal known path:
+      s0 -[a]-> s1 -[b]-> s4 -[a]-> s6 -[a]-> s8 -[a]-> s9
+  converging to 5 steps per episode.
+
+------------------------------------------------------------
+DELETION 1  |  Remove s4  |  Episode 4, step 1
+------------------------------------------------------------
+  CSVs before:  24    CSVs after:  18    Purged:  6
+
+  Structural change:
+    s4 was the relay between s1/s6 and s7.  Its outgoing
+    arcs (a→s6, b→s7) were used to reroute its incoming arcs:
+      s1 -[b]-> s4   =>   s1 -[b]-> s7
+      s6 -[b]-> s4   =>   s6 -[b]-> s7
+
+  Why 6 CSVs were purged:
+    All CSVs where the s4 BSV (or its DSVs in_s4_A / in_s4_D)
+    appeared as a source or target were removed.  This covered
+    transitions s1→s4, s4→s6, and s4→s7 (2 CSVs each = 6).
+
+  Effect on behaviour:
+    The planner lost its best-known path (s1→s4→s6→…).  The
+    agent acted randomly for one episode and discovered the
+    alternative route via s3:
+        s0 -[b]-> s2 -[a]-> s3 -[a]-> s6 -[a]-> s8 -[a]-> s9
+    Two new CSVs were created for the previously unseen
+    transition s3→s6 (+2, total 20), and later s3→s6 was
+    also confirmed from the s1 side (+2, total 22).
+    Steps remained at 5 — same efficiency, different path.
+
+  Information gain after deletion:
+    Transitions on the new route all had gain = 1.00 on first
+    traversal (fully novel after the purge).  The planner
+    re-converged in one episode (Ep5).
+
+------------------------------------------------------------
+DELETION 2  |  Remove s3  |  Episode 7, step 0
+------------------------------------------------------------
+  CSVs before:  22    CSVs after:  14    Purged:  8
+
+  Structural change:
+    s3 connected s1/s2 to s6 (via action a).  Its incoming
+    arcs were rerouted directly to s6:
+      s1 -[a]-> s3   =>   s1 -[a]-> s6
+      s2 -[a]-> s3   =>   s2 -[a]-> s6
+
+  Why 8 CSVs were purged:
+    Transitions s1→s3, s2→s3 (both seen in exploration),
+    s3→s6 (just learned in Ep4), and s3→s1 (the backward
+    loop), 4 × 2 = 8.
+
+  Effect on behaviour:
+    The planner again lost its planned route (s1→s3→s6→…).
+    The agent reverted to random and found:
+        s0 -[a]-> s1 -[b]-> s7 -[a]-> s8 -[a]-> s9
+    This is one step shorter (4 steps) because the new
+    rerouted arc s1→b→s7 skips s3 entirely.  New CSVs
+    learned: s1→s7 and s7→s8 (+4, total 18).
+
+  Path length before deletion:  5 steps
+  Path length after  deletion:  4 steps  (-1)
+
+  Information gain after deletion:
+    s1→b→s7 was fully novel (gain 1.00) and learned in a
+    single episode.  The planner converged in Ep8.
+
+------------------------------------------------------------
+DELETION 3  |  Remove s8  |  Episode 11, step 0
+------------------------------------------------------------
+  CSVs before:  18    CSVs after:  12    Purged:  6
+
+  Structural change:
+    s8 was the penultimate state before the goal.  Its only
+    known outgoing arc was a→s9.  This was used to reroute
+    all incoming arcs straight to the goal:
+      s6 -[a]-> s8   =>   s6 -[a]-> s9
+      s7 -[a]-> s8   =>   s7 -[a]-> s9
+
+  Why 6 CSVs were purged:
+    Transitions s6→s8, s7→s8, and s8→s9 (3 × 2 = 6).
+
+  Effect on behaviour:
+    Both s6 and s7 now connect directly to the goal.  The
+    agent discovered the route:
+        s0 -[b]-> s2 -[b]-> s5 -[a]-> s7 -[a]-> s9
+    in 4 steps.  From Ep12 the planner found the even shorter
+    path s0→s1→s7(b)→s9(a) = 3 steps.
+
+  Path length before deletion:  4 steps
+  Path length after  deletion:  3 steps  (-1)
+
+  Key insight:  removing the second-to-last node had the
+  largest structural impact — it collapsed the last two hops
+  into one, shortening the optimal path by one step.
+
+------------------------------------------------------------
+DELETION 4  |  Remove s7  |  Episode 15, step 0
+------------------------------------------------------------
+  CSVs before:  16    CSVs after:  8    Purged:  8
+
+  Structural change:
+    s7 had successors a→s9, b→s5.  Incoming arcs rerouted:
+      s1 -[b]-> s7   =>   s1 -[b]-> s5
+      s5 -[a]-> s7   =>   s5 -[a]-> s9
+      s6 -[b]-> s7   =>   s6 -[b]-> s5
+
+  Effect on behaviour:
+    The direct shortcut s1→s7→s9 (3 steps) disappeared.
+    The agent had to re-explore and took 8 steps in Ep15,
+    cycling through s5→s2→s6 before reaching s9.  Three new
+    CSVs pairs were learned in Ep15 (s1→s5, s2→s6, s6→s5).
+    From Ep16 the planner found the new 3-step path:
+        s0 -[b]-> s2 -[a]-> s6 -[a]-> s9
+    Steps returned to 3 after a one-episode disruption.
+
+  Path length before deletion:  3 steps
+  Path length after  deletion:  3 steps  (same, different route)
+
+------------------------------------------------------------
+DELETION 5  |  Remove s2  |  Episode 19, step 0
+------------------------------------------------------------
+  CSVs before:  16    CSVs after:  8    Purged:  8
+
+  Structural change:
+    s2 had successors a→s6, b→s5 (at this point in the run).
+    Incoming arcs:
+      s0 -[b]-> s2   =>   s0 -[b]-> s5   (via successor b→s5)
+    (s5→b→s2 was already a self-loop at this stage and dropped.)
+
+  Effect on behaviour:
+    The agent could no longer reach s6 via the b-branch from
+    s0.  It discovered:
+        s0 -[a]-> s1 -[a]-> s6 -[a]-> s9
+    in 3 steps, learning the new direct arc s1→s6.
+    Episodes 19–20 both finished in exactly 3 steps.
+
+  Path length before deletion:  3 steps
+  Path length after  deletion:  3 steps  (same, different route)
+
+  Note:  s1→a→s6 had been structurally present since s3's
+  removal in Ep7 (the arc was rerouted then), but no CSV
+  existed for it until the agent traversed it for the first
+  time here.  The deletion forced exploration of a rerouted
+  arc that had been dormant for 12 episodes.
+
+------------------------------------------------------------
+RUN 1 SUMMARY
+------------------------------------------------------------
+  Episode  1:  17 steps,  0 deletions,  0 CSVs at start
+  Episode  3:   5 steps, baseline stable,  24 CSVs
+  Episode  4:   5 steps, after s4 deletion, 22 CSVs
+  Episode  7:   4 steps, after s3 deletion, 18 CSVs
+  Episode 12:   3 steps, after s8 deletion, 16 CSVs
+  Episode 15:   8 steps, after s7 deletion (disruption)
+  Episode 16:   3 steps, re-converged,  16 CSVs
+  Episode 19:   3 steps, after s2 deletion, 10 CSVs
+  Episode 20:   3 steps, final,  10 CSVs
+
+  Final avg steps (all 20 eps):  4.7
+  Final CSV count:  10
+
+============================================================
+  RUN 2 — TerminalOutput2.txt
+============================================================
+
+BASELINE (Episodes 1–3, no deletions)
+--------------------------------------
+  Starting CSVs:  0
+  Final CSVs:     18
+  Avg steps:      9 (Ep1, random) → 5 (Eps 2–3, planned)
+
+  Episode 1 explored a different set of transitions than Run 1
+  (via s2→s3→s6→s8→s9 rather than through s4) and created
+  18 CSVs.  The planner converged on the 5-step path:
+      s0 -[b]-> s2 -[a]-> s3 -[a]-> s6 -[a]-> s8 -[a]-> s9
+
+------------------------------------------------------------
+DELETION 1  |  Remove s2  |  Episode 4, step 0
+------------------------------------------------------------
+  CSVs before:  18    CSVs after:  10    Purged:  8
+
+  Structural change:
+    s2 had successors a→s3, b→s5.
+      s0 -[b]-> s2   =>   s0 -[b]-> s5  (successor for b is s5)
+      s5 -[b]-> s2   =>   s5 -[b]-> s5  (SELF-LOOP — s5→b→s2→b→s5)
+
+  CRITICAL OBSERVATION — Self-loop trap:
+    Because s2's outgoing b-arc led to s5 (the same state
+    that was feeding into s2 via b), the rerouting of s5→b
+    produced a self-loop: s5→b→s5.  In a self-loop the BSV
+    does not change state, so no DSVs fire, no learning
+    occurs, and the agent can loop indefinitely.
+
+    In Episode 4 the agent hit this trap seven consecutive
+    times (s5→b→s5 × 7) before randomly choosing action a
+    to escape.  This inflated the episode to 13 steps.
+
+  Effect on behaviour:
+    The planner's known path (via s2→s3) was destroyed.  The
+    agent explored a new route:
+        s0 -[b]-> s5 -[a]-> s7 -[a]-> s8 -[a]-> s9
+    in 4 steps after escaping the self-loop.  From Ep5 this
+    became the planned path (4 steps).
+
+  Information gain after deletion:
+    All new transitions had gain = 1.00.  Re-convergence took
+    one episode after the self-loop episode.
+
+------------------------------------------------------------
+DELETION 2  |  Remove s5  |  Episode 7, step 0
+------------------------------------------------------------
+  CSVs before:  18    CSVs after:  12    Purged:  6
+
+  Structural change:
+    s5 had successor a→s7.  Its b-arc was a self-loop (from
+    the previous deletion) and was therefore excluded from
+    successors.  Incoming arcs:
+      s0 -[b]-> s5   =>   s5 has no b-successor  =>  DROPPED
+      s7 -[b]-> s5   =>   s5 has no b-successor  =>  DROPPED
+
+    Both arcs from action b pointing to s5 were dropped
+    entirely because s5 had no valid successor for action b.
+
+  Effect on behaviour:
+    Actions b from s0 and s7 are now dead ends (no registered
+    transition).  This forced the agent to always use action a.
+    Because the a-path through s2 was already gone, the agent
+    was forced to discover the left-branch:
+        s0 -[a]-> s1 -[a]-> s3 -[a]-> s6 -[a]-> s8 -[a]-> s9
+    This path had never been explored in Run 2 before —
+    the agent had always gone via s0→b→s2.  Two new CSVs
+    were learned for s0→s1 and s1→s3 (both fully novel, gain
+    = 1.00) and the path was 5 steps.
+
+  Key insight:  Forced exploration of an entirely untouched
+  branch.  Without this deletion the agent would never have
+  found the s0→s1 route because the planner always steered
+  it via s0→b.
+
+  Path length before deletion:  4 steps
+  Path length after  deletion:  5 steps  (+1, temporarily)
+
+------------------------------------------------------------
+DELETION 3  |  Remove s3  |  Episode 10, step 0
+------------------------------------------------------------
+  CSVs before:  16    CSVs after:  12    Purged:  4
+
+  Structural change:
+    s3's successor was a→s6.  Incoming arc at this point:
+      s1 -[a]-> s3   =>   s1 -[a]-> s6
+
+  Why only 4 CSVs were purged (vs 8 in Run 1):
+    In Run 2 the agent had only seen s1→s3 and s3→s6 after
+    s5's removal.  s2→s3 and s3→s1 CSVs had already been
+    purged with s2's removal earlier.  So only 2 transitions
+    × 2 CSVs = 4 remained.
+
+  Effect on behaviour:
+    The agent lost the s1→s3→s6 path.  On the first post-
+    deletion step it randomly tried b from s1, landing on
+    s4 (original arc s1→b→s4, which was never rerouted).
+    The planner already knew s4→a→s6 from Episode 1
+    exploration, so it completed the path:
+        s0 -[a]-> s1 -[b]-> s4 -[a]-> s6 -[a]-> s8 -[a]-> s9
+    in 5 steps.  The transition s1→s4 was new (+2 CSVs → 14).
+
+  Path length before deletion:  5 steps
+  Path length after  deletion:  5 steps  (same, new route)
+
+------------------------------------------------------------
+DELETION 4  |  Remove s6  |  Episode 12, step 0
+------------------------------------------------------------
+  CSVs before:  14    CSVs after:  8    Purged:  6
+
+  Structural change:
+    s6 had successors a→s8, b→s4.  Incoming arcs:
+      s4 -[a]-> s6   =>   s4 -[a]-> s8   (via s6's a→s8)
+      s1 -[a]-> s6   =>   s1 -[a]-> s8   (rerouted, was s1→s3→s6)
+      s3 -[a]-> s6   already dropped with s3 removal
+
+  Effect on behaviour:
+    Both s4 and s1 (via a) now reach s8 directly, skipping s6
+    entirely.  The agent in Ep12 took:
+        s0 -[a]-> s1 -[a]-> s8 -[a]-> s9
+    in 3 steps — the shortest possible non-trivial path.
+    New CSV: s1→s8 (+2 → 10).  From Ep13 onward the planner
+    used this 3-step path for all remaining 8 episodes.
+
+  Path length before deletion:  5 steps
+  Path length after  deletion:  3 steps  (-2)
+
+  This single deletion had the largest step reduction in
+  Run 2, collapsing two hops (s1→s6→s8) into one (s1→s8).
+
+------------------------------------------------------------
+RUN 2 SUMMARY
+------------------------------------------------------------
+  Episode  1:   9 steps,  0 deletions,  0 CSVs at start
+  Episode  3:   5 steps,  baseline stable,  18 CSVs
+  Episode  4:  13 steps,  after s2 deletion (self-loop trap)
+  Episode  5:   4 steps,  re-converged,  18 CSVs
+  Episode  7:   5 steps,  after s5 deletion (new branch)
+  Episode 10:   5 steps,  after s3 deletion (new route via s4)
+  Episode 12:   3 steps,  after s6 deletion
+  Episodes 13–20: 3 steps, fully stable,  10 CSVs
+
+  Final avg steps (all 20 eps):  4.6
+  Final CSV count:  10
+
+============================================================
+  CROSS-RUN CONCLUSIONS
+============================================================
+
+1. DELETION CONSISTENTLY CONVERGES TO THE SAME ENDPOINT
+   Both runs ended with 10 CSVs and a 3-step path to the goal,
+   despite entirely different deletion sequences.  The final
+   path was always of the form s0 → [1 intermediate] → s9 or
+   s0 → s1 → [1 hop] → s9.  The short-circuit mechanism
+   reliably preserved goal reachability through all deletions.
+
+2. LEARNING RESETS AND NOVELTY SPIKES AFTER EACH DELETION
+   Every deletion caused a burst of high information-gain
+   events (gain = 1.00) for the transitions along the new
+   rerouted path, even if those transitions had previously been
+   seen many times.  This is because the corresponding CSVs
+   were purged, making the transitions novel again.  The
+   Modeller re-learned the new structure in one or two episodes,
+   showing rapid adaptation.
+
+3. SHORT-CIRCUIT REROUTING CAN CREATE SELF-LOOPS
+   When the state being removed has an outgoing arc that loops
+   back to the predecessor (e.g. s2→b→s5 and s5→b→s2), the
+   short-circuit produces s5→b→s5.  The agent cannot detect
+   this cycle from within the step loop and repeatedly executes
+   the self-looping action until a different action is chosen
+   randomly.  No DSVs fire on a self-loop, so no learning
+   occurs.  This is the most disruptive failure mode of the
+   current deletion logic (Run 2, Ep4: 13 steps vs. 4 steps
+   after convergence).
+
+4. DELETION CAN FORCE EXPLORATION OF NEVER-VISITED BRANCHES
+   In Run 2, the agent had always taken the b-branch (s0→s2→…)
+   and had never visited s0→a→s1 across three episodes.  After
+   s2 and s5 were removed, the b-branch was structurally
+   destroyed and the agent was forced onto the a-branch for
+   the first time.  Deletion acted as a forced curriculum that
+   broadened exploration beyond what the planner would have
+   chosen on its own.
+
+5. ORDER OF DELETIONS MATTERS
+   Removing a node early (when fewer transitions are known)
+   causes fewer CSVs to be purged and less disruption, but
+   also leaves the agent with less contextual knowledge to
+   rebuild quickly.  Removing a node late (as in Run 1 s7,
+   Ep15) purges more CSVs but the agent relearns faster
+   because the remaining graph is simpler.
+
+6. STEP COUNT IS NOT MONOTONICALLY REDUCED BY DELETION
+   Run 1: deletions of s4 and s3 reduced steps; deletion of s7
+   temporarily increased steps to 8 before re-converging at 3.
+   Run 2: deletion of s5 temporarily increased steps from 4
+   to 5.  A deletion that removes a currently used relay node
+   forces a longer detour until a shorter rerouted path is
+   discovered.  The planner recovers within one to two episodes
+   in every observed case.
+
+7. INFORMATION GAIN DROPS TOWARDS ZERO ON STABLE PATHS
+   Between deletions, the gain values for frequently traversed
+   transitions steadily decrease (1.00 → 0.50 → 0.33 → 0.14
+   → "skip").  Deletions reset the relevant gains back to 1.00,
+   keeping the Modeller active.  Without deletions, the system
+   would approach a near-zero-gain plateau after approximately
+   7–10 repetitions of the same transition.
+
+============================================================
+  END OF REPORT
+============================================================

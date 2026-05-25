@@ -1,0 +1,1159 @@
+\documentclass[12pt, a4paper]{article}
+
+% ── packages ──────────────────────────────────────────────────────────────────
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{setspace}
+\usepackage{parskip}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{colortbl}
+\usepackage{array}
+\usepackage{courier}
+
+\hypersetup{colorlinks=true, linkcolor=blue, urlcolor=blue, citecolor=blue}
+\onehalfspacing
+
+\definecolor{bugred}{RGB}{192,57,43}
+\definecolor{fixgreen}{RGB}{39,174,96}
+\definecolor{noteblue}{RGB}{41,128,185}
+\definecolor{lightgray}{gray}{0.92}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+  backgroundcolor=\color{lightgray},
+  frame=single,
+  rulecolor=\color{gray!40},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+}
+
+% ── title ─────────────────────────────────────────────────────────────────────
+\title{%
+  \Large\textbf{Developmental Continual Learning via State Variable Networks}\\[0.5em]
+  \large\textbf{Consolidated Technical Report}\\[0.4em]
+  \normalsize
+  Phase~1: MiniGrid and FSM Environment Design\\
+  Phase~2: Bug Fixes and Planner Integration\\
+  Phase~3: Theory-to-Code Analysis and Redesign\\
+  Phase~4: Interactive Node Deletion and Behavioural Analysis
+}
+\author{Yavuz Atalay}
+\date{\today}
+
+% ── part title formatting ──────────────────────────────────────────────────────
+\titleformat{\part}[display]
+  {\centering\normalfont\Large\bfseries}
+  {\partname\ \thepart}{10pt}{\huge}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{abstract}
+This consolidated report documents the full development arc of a learning system
+grounded in the Developmental Design Paradigm of Erden and
+Faltings~\cite{erden2025}.  The system realises the \emph{Modeller} and
+\emph{Planner} components — a gradient-free, continual learner that builds a
+symbolic causal world model purely from sequential observations, then uses that
+model for goal-directed planning.
+
+\textbf{Phase~1} establishes why the MiniGrid grid-world was abandoned as a
+testbed (perceptual complexity, missing preprocessing layer, object-identity
+aliasing) and introduces a Finite State Machine (FSM) environment as the
+correct first-stage benchmark.  \textbf{Phase~2} is a theory-to-code audit that
+identifies and catalogues seven implementation defects against the paper's
+specification.  \textbf{Phase~3} documents all five fixes applied to
+\texttt{environment\_States.py} and \texttt{fsm\_run.py}, implements the
+\texttt{FSMPlanner} class, and presents empirical results confirming that the
+corrected Modeller converges to the analytically predicted number of
+Conditioning State Variables (CSVs) with 100\% transition coverage.
+\textbf{Phase~4} extends the framework with interactive FSM editing: nodes can
+be deleted at runtime, transitions are redistributed via short-circuit
+rerouting, and the Modeller and Planner are updated accordingly.  Two
+experimental runs are analysed to reveal how node deletion affects learned
+structure, path efficiency, information gain, and exploratory behaviour.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+
+% ═════════════════════════════════════════════════════════════════════════════
+\part{Initial Development: MiniGrid and the FSM Environment}
+\label{part:phase1}
+% ═════════════════════════════════════════════════════════════════════════════
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+
+\subsection{Problem Definition}
+
+Contemporary machine learning systems excel at approximating functions from
+large, stationary datasets, but they struggle when knowledge must be accumulated
+\emph{continually} from a stream of sequential experience.  The dominant
+paradigm relies on fixed neural architectures whose weights encode knowledge in
+a distributed, opaque manner.  When new information arrives, updating the
+weights invariably degrades previously acquired knowledge~\cite{erden2025} — a
+phenomenon known as \emph{catastrophic forgetting} or \emph{destructive
+adaptation}.
+
+Beyond forgetting, two further limitations motivate this work.  First, learned
+representations in neural networks are non-decomposable: there is no principled
+way to identify which parameters encode a specific piece of knowledge, nor to
+extract and reuse it elsewhere.  Second, integrating learned knowledge with
+goal-directed behaviour is hard because the model's internal structure does not
+expose the causal skeleton of the environment in a form a planner can reason over.
+
+The target problem is: \emph{how can an agent build a structured, reusable, and
+comprehensible model of an environment from purely sequential observations,
+without gradient-based optimisation, without task boundaries, and without
+forgetting?}
+
+\subsection{Purpose and Scope}
+
+This project implements and evaluates the \emph{Modeller} described
+in~\cite{erden2025}, which learns a discrete topological representation — a
+\emph{State Variable Network} (SVN) — by observing binary environmental signals
+and identifying statistically novel co-activation patterns.  Learning proceeds
+step-by-step, locally, without any aggregate optimisation objective.
+
+The scope of Phase~1 is:
+\begin{itemize}[noitemsep]
+  \item Implement the three SV types (BSV, DSV, CSV) and the Modeller's
+        four-stage learning cycle.
+  \item Validate the learning loop on a controlled, fully observable environment.
+  \item Identify and resolve practical obstacles before scaling.
+\end{itemize}
+
+\subsection{Challenges}
+
+\subsubsection{Novelty of the Approach}
+
+The Modeller occupies an unusual position: \emph{gradient-free} yet continuously
+learning; \emph{symbolic} at the representational level yet derived purely from
+observation; \emph{preserving past knowledge} by construction rather than by
+replay or regularisation.  Theorem~1 in~\cite{erden2025} formally establishes
+this preservation property via \emph{local variation and selection}.
+
+\subsubsection{Environment Design}
+
+BSVs must be binary signals receivable without preprocessing.  Raw sensor data
+must be pre-segmented into such signals before the Modeller can operate.
+Choosing what counts as an atomic observable directly determines which causal
+relationships the Modeller can discover.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{First Attempt: MiniGrid}
+
+\subsection{Overview of MiniGrid}
+
+MiniGrid~\cite{minigrid} is a lightweight 2D grid-world library providing
+partially observable, object-centric environments where an agent navigates rooms,
+picks up keys, opens doors, and reaches goal tiles.  Each cell may contain
+objects of varying types and colours; the agent's observation is a small
+egocentric $7 \times 7 \times 3$ integer array.
+
+MiniGrid was initially selected for its small action space, low relative
+dimensionality, and active research community.  A custom environment
+(\texttt{AdaptiveEnv}) was built featuring a room divider, a
+\texttt{DualLockDoor} requiring both a red and a blue key, and a randomly placed
+goal tile.  Six BSVs were defined: \texttt{has\_red\_key}, \texttt{has\_blue\_key},
+\texttt{door\_open}, \texttt{door\_unlocked}, \texttt{past\_wall}, and
+\texttt{at\_goal}.
+
+\subsection{Why MiniGrid Was Abandoned}
+
+\subsubsection{Complexity Mismatch}
+
+Even in their simplest configurations, MiniGrid environments present a
+combinatorial state space.  The number of distinct configurations grows
+exponentially with grid size, and partial observability means that the same
+world state can produce many different observations depending on agent position
+and orientation.  The information-gain score $I = 1/(1+n)$ remains near 1.0 for
+almost every observation, causing the Modeller to create a new CSV at virtually
+every step, producing an unbounded, uninterpretable network.
+
+\subsubsection{No External Perceptual Aid}
+
+The Modeller operates on binary state variables; it has no mechanism for
+processing images or extracting features.  Any meaningful signal (``there is a
+red key somewhere'') must be extracted from the raw array by an external
+perception module.  This was hard-coded in the custom implementation, violating
+the design philosophy: if the Modeller requires a hand-engineered perception
+layer merely to \emph{observe}, it is not learning the environment structure —
+it is being told it.
+
+\subsubsection{Object Identity and Perceptual Aliasing}
+
+MiniGrid environments contain multiple objects of the same type that differ only
+in colour or position.  From the Modeller's perspective these are separate BSVs,
+but the visual encoding is structurally identical save for a single integer
+channel.  Without a preprocessing step, the Modeller cannot distinguish them.
+This is \emph{perceptual aliasing} that requires computer vision, a symbolic
+scene parser, or hard-coded detection — none of which are consistent with a
+self-contained learner.
+
+\subsubsection{Summary}
+
+\begin{table}[h]
+\centering
+\caption{Reasons MiniGrid was abandoned as the primary testbed.}
+\label{tab:minigrid_issues}
+\begin{tabular}{lp{9cm}}
+\toprule
+\textbf{Issue} & \textbf{Consequence for the Modeller} \\
+\midrule
+High state-space complexity & Patterns rarely recur; CSV count grows
+unboundedly; network becomes uninterpretable. \\[4pt]
+No perceptual preprocessing & Raw observations are integer arrays; binary
+signals cannot be extracted without external vision/parsing. \\[4pt]
+Object identity aliasing & Identical-type objects are indistinguishable
+without a perception layer; injecting named BSVs adds prior knowledge. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Current Approach: Finite State Machine Environment}
+
+\subsection{Design Rationale}
+
+The failures of MiniGrid motivate a step back to the simplest environment where
+the Modeller's core loop can be validated without perceptual complexity.  A
+Finite State Machine satisfies this:
+\begin{itemize}[noitemsep]
+  \item The state is fully observable and already symbolic — no perception
+        layer is needed.
+  \item Each state is a binary BSV (\texttt{in\_s$i$} is \textsc{Active} iff
+        the agent is in state~$s_i$).
+  \item Transitions are deterministic; learned CSVs can be verified against
+        ground truth.
+  \item The state space is small enough that patterns recur within tens of
+        episodes, giving the information-gain mechanism a meaningful signal.
+\end{itemize}
+
+\subsection{Environment Structure}
+
+The FSM has ten states: initial $s_0$, eight intermediate $s_1,\ldots,s_8$,
+and absorbing goal $s_9$.  Two actions $a$ and $b$ are available at every state.
+
+\begin{table}[h]
+\centering
+\caption{FSM transition table. Back-edges on action $b$ introduce loops.}
+\label{tab:fsm_transitions}
+\begin{tabular}{ccc}
+\toprule
+\textbf{State} & \textbf{Action $a$} & \textbf{Action $b$} \\
+\midrule
+$s_0$ & $s_1$ & $s_2$ \\
+$s_1$ & $s_3$ & $s_4$ \\
+$s_2$ & $s_3$ & $s_5$ \\
+$s_3$ & $s_6$ & $s_1$ \\
+$s_4$ & $s_6$ & $s_7$ \\
+$s_5$ & $s_7$ & $s_2$ \\
+$s_6$ & $s_8$ & $s_4$ \\
+$s_7$ & $s_8$ & $s_5$ \\
+$s_8$ & $s_9$ & $s_6$ \\
+$s_9$ & $s_9$ & $s_9$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The graph has a diamond structure with two diverging paths from $s_0$ that merge
+at $s_3$ or $s_6$, leading through $s_8$ to the goal.  Back-edges ensure a
+random agent loops through intermediate states multiple times, providing the
+repeated observations the Modeller needs.
+
+\subsection{State Variable Wiring}
+
+Following~\cite{erden2025} (footnote~4), the previous action is also represented
+as a BSV.  The full BSV set is:
+\begin{align*}
+  \text{State BSVs:}  &\quad \texttt{in\_s0},\ldots,\texttt{in\_s9} \\
+  \text{Action BSVs:} &\quad \texttt{did\_a},\ \texttt{did\_b}
+\end{align*}
+This gives 12 BSVs and 24 automatically derived DSVs.  Each transition fires two
+DSVs: a deactivation DSV on the source state and an activation DSV on the target
+state.  The Modeller observes these co-firing DSVs as a novel pattern and creates
+a CSV encoding the relationship.
+
+\subsection{Learning Pipeline}
+
+Each episode step:
+\begin{enumerate}[noitemsep]
+  \item Agent selects action $\in \{a, b\}$.
+  \item FSM transitions to the next state.
+  \item \texttt{update\_bsvs} pushes the new state into all BSVs.
+  \item \texttt{Modeller.step()} evaluates CSVs, computes information gain
+        $I = 1/(1+n)$, creates new CSVs for unexplained active DSVs, applies
+        negative-connection formation and refinement.
+  \item If in $s_9$, episode ends.
+\end{enumerate}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Phase~1 Conclusion}
+
+The attempt to use MiniGrid as the primary environment exposed three concrete
+obstacles — state-space complexity, the absence of a perception layer, and
+object-identity aliasing — that collectively prevent the Modeller from operating
+as intended without auxiliary engineering that undermines its core principles.
+
+The pivot to a Finite State Machine removes all three obstacles.  The FSM
+provides a transparent, fully symbolic, fully observable testbed in which the
+Modeller's information-gain-driven CSV formation can be exercised, measured, and
+verified against a known ground truth.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\part{Theory-to-Code Analysis and Redesign Plan}
+\label{part:analysis}
+% ═════════════════════════════════════════════════════════════════════════════
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Theoretical Foundations and Code Mapping}
+
+\subsection{Core Theoretical Concepts}
+
+\paragraph{Base State Variables (BSVs).}
+BSVs are binary observations taking three values: \textsc{Active} (1),
+\textsc{Inactive} ($-1$), and \textsc{Unobserved} (0).  The third value is not
+cosmetic — it is the mechanism that allows a CSV to remain silent when its
+conditions are not met, preventing destructive adaptation.
+
+\paragraph{Dynamics State Variables (DSVs).}
+Each BSV automatically spawns two DSVs: an activation DSV (fires when BSV goes
+\textsc{Inactive}$\to$\textsc{Active}) and a deactivation DSV (reverse
+transition).  DSVs encode the temporal boundaries of events.
+\textbf{Critical — footnote~4:} action BSVs (\texttt{did\_a},
+\texttt{did\_b}) must \emph{not} have associated DSVs.
+
+\paragraph{Conditioning State Variables (CSVs).}
+A CSV is a learned causal hypothesis: ``when all positive sources are
+\textsc{Active} and no negative source is \textsc{Active}, target $Y$ will be
+\textsc{Active}.''  A CSV is \textsc{Active} when confirmed, \textsc{Inactive}
+when violated, and \textsc{Unobserved} when conditions are unsatisfied
+(\emph{weak linkage}).
+
+\paragraph{The Modeller.}
+The four-stage learning cycle per step:
+\begin{enumerate}[noitemsep]
+  \item Evaluate all existing CSVs.
+  \item For every unexplained active DSV, create a new CSV with all currently
+        active SVs as positive sources (\emph{initial formation}).
+  \item When a CSV's sources are satisfied but it is \textsc{Inactive}, add
+        currently-active SVs as negative sources — once only
+        (\emph{negative-connections formation}).
+  \item Prune positive sources that are currently inactive, and negative sources
+        that are currently active when a CSV is confirmed (\emph{selection}).
+\end{enumerate}
+
+\paragraph{Target convergence.}
+For the 5-state FSM there are 8 non-trivial transitions.  The Modeller should
+converge to exactly 8 CSVs of the form:
+\begin{lstlisting}
+CSV_i:  positive_sources = { in_sk (BSV), did_x (BSV) }
+        targets          = { in_sm_A (DSV) }
+\end{lstlisting}
+
+\subsection{Theory-to-Code Mapping (Phase~1 State)}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+\textbf{Theoretical concept} & \textbf{Code location} & \textbf{Status} \\
+\midrule
+BSV & \texttt{environment\_States.py}, \texttt{class BSV} & Correct \\
+DSV & \texttt{BSV.update()}, \texttt{class DSV} & Correct \\
+Action BSV (no DSVs) & \texttt{fsm\_run.py} \texttt{make\_bsvs()} & \textbf{Wrong} \\
+CSV & \texttt{class CSV} & Structural bug \\
+Modeller learning cycle & \texttt{Modeller.step()} & Partial — 3 bugs \\
+Information-gain gate & \texttt{InformationTracker} & Custom heuristic \\
+Planner & \texttt{environment\_Planner.py} & Wrong planner \\
+Action selection from learned model & \texttt{fsm\_run.py} & \textbf{Absent} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Identified Defects}
+
+\subsection{Bug~1 — Action BSVs Generated Spurious Change Events}
+
+\texttt{did\_a} and \texttt{did\_b} were instantiated as ordinary \texttt{BSV}
+objects, which automatically create DSV pairs.  Every action execution fired
+\texttt{did\_a\_A} or \texttt{did\_a\_D}, looking like genuine novel
+environmental events to the Modeller and causing spurious CSV formation.  The
+paper explicitly prohibits this for action variables.
+
+\subsection{Bug~2 — CSV Evaluation Treated UNOBSERVED as Confirming Evidence}
+
+\begin{lstlisting}[language=Python]
+# buggy original
+active   = all(t.state in (ACTIVE,   UNOBSERVED) for t in self.targets)
+inactive = all(t.state in (INACTIVE, UNOBSERVED) for t in self.targets)
+\end{lstlisting}
+Because UNOBSERVED satisfied both conditions, a target that was merely
+unobserved could simultaneously confirm and deny a CSV, distorting boundary
+conditions and masking Bug~3.
+
+\subsection{Bug~3 — Negative Connections Triggered on Wrong Condition}
+
+Stage~3 fired when \texttt{csv.state == UNOBSERVED} instead of
+\texttt{csv.state == INACTIVE}.  A failed prediction (sources satisfied, target
+did not fire) is \textsc{Inactive}, not \textsc{Unobserved}.  This caused
+incorrect negative suppressors on ambiguous states rather than genuine prediction
+failures.
+
+\subsection{Bug~4 — Information Gate Blocked Convergence}
+
+The gate $I > 0.15$ disabled the entire learning phase after approximately six
+observations of any pattern.  In a deterministic FSM, if the first six visits to
+a transition include a spurious positive source (from Bug~1), refinement to
+remove it would be permanently blocked.  Additionally, different contextual paths
+to the same transition hashed to different keys, so the ``seen before'' count
+never reached threshold, rendering the gate inconsistently effective.
+
+\subsection{Bug~5 — Active CSVs in Candidates Caused Unbounded Growth}
+
+\begin{lstlisting}[language=Python]
+candidates = list(firing_dsvs)
+for csv in self.csvs:
+    if csv.state == ACTIVE:
+        candidates.append(csv)   # BUG
+\end{lstlisting}
+Active CSVs appeared in the candidate list.  The \texttt{explained\_targets}
+check excluded only DSVs already targeted by an active CSV, not the CSVs
+themselves — so every active CSV $C_k$ was unexplained and generated a new
+wrapper CSV $C_{k+1}$ on every step:
+\begin{itemize}[noitemsep]
+  \item Visit 1: creates $C_1$ and $C_2$.
+  \item Visit 2: $C_1$, $C_2$ appear in candidates; creates $C_3$, $C_4$.
+  \item Visit $n$: creates $C_{2n-1}$, $C_{2n}$.  Unbounded.
+\end{itemize}
+This is the direct cause of ``learning is always 1.''
+
+\subsection{Bug~6 — The Planner Was Wrong for This Context}
+
+\texttt{environment\_Planner.py} contained a MiniGrid curiosity/BFS agent
+depending on \texttt{env.grid}, \texttt{env.agent\_pos}, and
+\texttt{minigrid.core.world\_object.*} — none of which exist on \texttt{FSMEnv}.
+It also performed geometric BFS on a 2D grid, not backward search through a
+learned SPN.
+
+\subsection{Bug~7 — The Agent Never Used the Learned Model}
+
+\texttt{get\_action()} always called \texttt{random.randint(0,1)}.  The Modeller
+learned passively in the background; its output was never consulted for action
+selection.  There was zero feedback from model to behaviour.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Recommended Architecture and Implementation Order}
+
+\subsection{Target Pipeline}
+
+\begin{lstlisting}
+FSMEnv.step(action)
+    |
+update_bsvs()     -- sets in_sX and did_a/did_b (ActionBSV, no DSVs)
+    |
+Modeller.step()   -- no info-gate; correct evaluation; neg-source on INACTIVE
+    |
+FSMPlanner.select_action()
+    |  extract_transition_map() from CSVs
+    |  BFS from current state to goal
+    |  return "a", "b", or None  (-> random fallback)
+    |
+action chosen
+\end{lstlisting}
+
+\subsection{Planner Extraction (No Hard-Coded Transitions)}
+
+\begin{lstlisting}[language=Python]
+def extract_transition_map(modeller):
+    result = {}
+    for csv in modeller.csvs:
+        if not (tgt.name.endswith("_A") and tgt.name.startswith("in_s")):
+            continue
+        dst_state = "s" + tgt.name[len("in_s"):-len("_A")]
+        src_state, action = None, None
+        for s in csv.positive_sources:
+            if s.name.endswith("_D") and s.name.startswith("in_s"):
+                src_state = "s" + s.name[len("in_s"):-len("_D")]
+            if s.name == "did_a": action = "a"
+            if s.name == "did_b": action = "b"
+        if src_state and action:
+            result[(src_state, action)] = dst_state
+    return result
+\end{lstlisting}
+
+\subsection{Implementation Order}
+
+\begin{enumerate}
+  \item Add \texttt{ActionBSV} class; use it for \texttt{did\_a}/\texttt{did\_b}.
+  \item Fix \texttt{CSV.evaluate()} target check.
+  \item Fix negative-source trigger: \texttt{UNOBSERVED} $\to$ \texttt{INACTIVE}.
+  \item Add \texttt{use\_info\_gate=False} to \texttt{Modeller}.
+  \item Fix \texttt{\_active\_sources()} to include active CSVs as contextual
+        sources but not as candidates.
+  \item Remove active CSVs from \texttt{candidates} in \texttt{step()}.
+  \item Create \texttt{fsm\_planner.py} with BFS planner.
+  \item Wire planner into \texttt{get\_action()}.
+\end{enumerate}
+
+\subsection{Conceptual Risks}
+
+\begin{enumerate}[noitemsep]
+  \item \textbf{CSV convergence to minimal form}: refinement pruning only fires
+        when a confirmed CSV has an inactive positive source.  The agent needs to
+        visit the same destination from multiple different contexts for full pruning.
+  \item \textbf{Silent failure from spurious DSVs}: if \texttt{ActionBSV} is not
+        implemented, the planner finds no valid paths because correct CSVs are
+        buried under spurious chains.
+  \item \textbf{Overlapping targets}: both $(s_1, a) \to s_3$ and $(s_2, a) \to
+        s_3$ produce CSVs targeting \texttt{in\_s3\_A}.  These should coexist —
+        both are correct paths.
+\end{enumerate}
+
+% ═════════════════════════════════════════════════════════════════════════════
+\part{Bug Fixes, Planner Integration, and Empirical Validation}
+\label{part:phase2}
+% ═════════════════════════════════════════════════════════════════════════════
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Background and Motivation}
+
+Phase~1 left the agent in a state where learning occurred but was systematically
+incorrect, and the agent acted randomly regardless of what it had learned.  Two
+problems were visible in practice:
+\begin{enumerate}[noitemsep]
+  \item The Modeller saved new CSV patterns on every single step indefinitely,
+        never converging.
+  \item The agent's behaviour never improved with experience.
+\end{enumerate}
+The first is a consequence of the five defects catalogued in Part~\ref{part:analysis}.
+The second is an architectural omission: the Planner was never connected.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Applied Fixes}
+
+\subsection{Fix for Bug~1 — ActionBSV Class}
+
+\begin{lstlisting}[language=Python]
+class ActionBSV(StateVariable):
+    """BSV for action variables -- no DSVs (paper footnote 4)."""
+    @property
+    def dsvs(self):
+        return ()
+    def update(self, new_state):
+        self.state = new_state
+\end{lstlisting}
+
+The \texttt{dsvs} property returns an empty tuple, so the action variable
+contributes to the active-source context but never fires change-detection events.
+
+\subsection{Fix for Bug~2 — CSV Evaluation}
+
+\begin{lstlisting}[language=Python]
+active   = all(t.state == ACTIVE   for t in self.targets)
+inactive = all(t.state == INACTIVE for t in self.targets)
+if active:
+    self.state = ACTIVE
+elif inactive:
+    self.state = INACTIVE
+else:
+    self.state = UNOBSERVED
+\end{lstlisting}
+
+A CSV is now \textsc{Active} only when all targets are definitively
+\textsc{Active}.
+
+\subsection{Fix for Bug~3 — Negative Connection Trigger}
+
+\begin{lstlisting}[language=Python]
+if csv.sources_satisfied() and csv.state == INACTIVE:
+\end{lstlisting}
+
+Negative connections are now added only on a true prediction failure: context
+matched but expected event did not materialise.
+
+\subsection{Fix for Bug~4 — Information Gate}
+
+A \texttt{use\_info\_gate=False} parameter was added to \texttt{Modeller}:
+\begin{lstlisting}[language=Python]
+novel = len(firing_dsvs) > 0   # default when gate disabled
+\end{lstlisting}
+The Modeller now learns on every step where at least one DSV fires.  The
+information tracker continues to run for logging but no longer gates the cycle.
+
+\subsection{Fix for Bug~5 — Candidate List}
+
+\begin{lstlisting}[language=Python]
+# candidates: only DSV firings.  Active CSVs are already explanations,
+# not events that need explaining.
+candidates = list(firing_dsvs)
+\end{lstlisting}
+
+Active CSVs still appear in \texttt{\_active\_sources()} as contextual sources,
+but they never trigger new CSV creation.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Effect on Learning Dynamics}
+
+\subsection{Expected Behaviour After Fixes}
+
+Consider a single transition $(s_i, \text{action}) \to s_j$:
+\begin{itemize}[noitemsep]
+  \item \textbf{First visit}: neither DSV is explained; two new CSVs are
+        created (targeting \texttt{in\_s$i$\_D} and \texttt{in\_s$j$\_A}).
+  \item \textbf{Subsequent visits}: both CSVs evaluate to \textsc{Active};
+        their targets appear in \texttt{explained\_targets}; zero new CSVs
+        are created.
+\end{itemize}
+
+The total CSV count stabilises at $2 \times |\mathcal{T}|$, where $|\mathcal{T}|$
+is the number of unique transitions visited.  For a 5-state FSM with 8
+non-trivial transitions, the expected final count is $2 \times 8 = 16$.
+
+\subsection{Empirical Results}
+
+\begin{table}[h]
+\centering
+\caption{20-episode run results on the 5-state FSM after all fixes.}
+\label{tab:ep20}
+\begin{tabular}{ll}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Episodes completed & 20 \\
+Avg.\ steps to goal & 10.1 \\
+Total CSVs learned & \textbf{16} \\
+Transition coverage & \textbf{8 / 8 (100\%)} \\
+Novel saves per transition & Exactly 1 (first visit only) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The learned CSV count of 16 matches the theoretical prediction exactly.
+Every non-trivial transition was visited at least once; each subsequent visit
+produced zero new CSVs.
+
+\subsection{Structure of Learned CSVs}
+
+For the transition $(s_0, a) \to s_1$, the two learned CSVs are:
+\begin{itemize}[noitemsep]
+  \item $C_1$: target \texttt{in\_s0\_D}, sources
+        $\{\texttt{in\_s0\_D},\ \texttt{in\_s1},\ \texttt{in\_s1\_A},\ \texttt{did\_a}\}$
+  \item $C_2$: target \texttt{in\_s1\_A}, same sources as $C_1$
+\end{itemize}
+
+Key observations: (1) \texttt{in\_s0} is absent — it has already gone
+\textsc{Inactive} by the time the Modeller processes the step; (2)
+\texttt{did\_a} encodes the action; (3) both CSVs carry identical source sets —
+they explain different aspects of the same transition event.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{The Planner Component}
+
+\subsection{Design}
+
+\texttt{FSMPlanner} in \texttt{fsm\_planner.py} has three responsibilities:
+\begin{enumerate}[noitemsep]
+  \item \textbf{Transition extraction}: scan all learned CSVs and recover the
+        symbolic transition map $\hat{\delta}: (\text{state}, \text{action})
+        \to \text{state}$.
+  \item \textbf{Path search}: BFS over the learned $\hat{\delta}$ from the
+        current state to the goal.
+  \item \textbf{Action selection}: return the first action on the BFS path,
+        or \texttt{None} if no path is currently known.
+\end{enumerate}
+
+\subsection{Explore-Then-Exploit Behaviour}
+
+The Planner is updated immediately after every Modeller step:
+\begin{lstlisting}[language=Python]
+modeller.step()
+planner.update(modeller.csvs)
+\end{lstlisting}
+The agent's behaviour transitions from exploratory (random) to goal-directed
+(planned) the moment it has learned enough transitions to construct a complete
+path.  There is no fixed exploration phase boundary; the shift happens
+organically.
+
+\subsection{Behaviour Comparison}
+
+\begin{table}[h]
+\centering
+\caption{Agent behaviour before (Phase~1) and after (Phase~3) fixes and Planner.}
+\label{tab:behavior}
+\begin{tabular}{p{3.8cm} p{4.5cm} p{4.5cm}}
+\toprule
+\textbf{Aspect} & \textbf{Phase~1 (before)} & \textbf{Phase~3 (after)} \\
+\midrule
+Action selection & Always random & BFS-planned when path known; random otherwise \\[4pt]
+Learning convergence & Never: CSVs added every step & Converges: first visit +2, all subsequent +0 \\[4pt]
+CSV count & Unbounded growth & Stabilises at $2 \times |\mathcal{T}_{\text{visited}}|$ \\[4pt]
+Use of learned model & Never consulted & Read at every step to plan \\[4pt]
+Action DSVs & Generated spurious firings & Eliminated via \texttt{ActionBSV} \\[4pt]
+Negative connections & On ambiguous \textsc{Unobserved} & On confirmed failure \textsc{Inactive} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Summary of Code Changes}
+
+\begin{table}[h]
+\centering
+\caption{All code changes in Phase~3.}
+\label{tab:changes}
+\begin{tabular}{p{3.8cm} p{4.5cm} p{5cm}}
+\toprule
+\textbf{File} & \textbf{Change} & \textbf{Purpose} \\
+\midrule
+\texttt{environment\_States.py} & Added \texttt{ActionBSV} &
+  Prevent spurious action DSV firings (Bug~1) \\[3pt]
+\texttt{environment\_States.py} & Fixed \texttt{CSV.evaluate()} &
+  Correct CSV state inference (Bug~2) \\[3pt]
+\texttt{environment\_States.py} & Negative trigger: \texttt{UNOBSERVED}$\to$\texttt{INACTIVE} &
+  Only add negative links on real failure (Bug~3) \\[3pt]
+\texttt{environment\_States.py} & \texttt{use\_info\_gate=False} &
+  Learn on every DSV firing (Bug~4) \\[3pt]
+\texttt{environment\_States.py} & Removed active CSVs from candidates &
+  Prevent unbounded CSV chain (Bug~5) \\[3pt]
+\texttt{fsm\_run.py} & \texttt{ActionBSV} for \texttt{did\_a}/\texttt{did\_b} &
+  Wires Bug~1 fix \\[3pt]
+\texttt{fsm\_run.py} & Planner-aware \texttt{get\_action()} &
+  Planned or random fallback \\[3pt]
+\texttt{fsm\_run.py} & \texttt{planner.update()} after every step &
+  Planner reflects latest model \\[3pt]
+\texttt{fsm\_run.py} & \texttt{LearningDisplay.save\_results()} &
+  Writes results to \texttt{Ep20.txt} \\[3pt]
+\texttt{fsm\_planner.py} & New file: \texttt{FSMPlanner} &
+  Extracts transitions from CSVs; BFS to goal \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Phase~3 Conclusion}
+
+Five concrete defects were identified, each traced to a specific divergence from
+the paper's specification, and corrected.  After correction, the Modeller
+exhibits the theoretically expected convergence behaviour: exactly two CSVs per
+unique transition on first visit, zero thereafter.  The 5-state FSM trial
+confirmed 100\% transition coverage and a final CSV count of 16, matching the
+analytic prediction of $2 \times 8 = 16$.
+
+The Planner was additionally implemented and integrated into the run loop.  The
+agent now shifts organically from random exploration to goal-directed navigation
+as its learned transition map grows, without any hard-coded phase boundary.
+
+% ═════════════════════════════════════════════════════════════════════════════
+\part{Interactive Node Deletion and Behavioural Analysis}
+\label{part:phase4}
+% ═════════════════════════════════════════════════════════════════════════════
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Overview}
+
+This part analyses how on-the-fly deletion of FSM nodes affects the structural
+model, the learned CSV set, and the agent's goal-seeking behaviour.  Two
+independent 20-episode runs were conducted on the 10-state FSM in automatic mode.
+In each run the user manually removed intermediate nodes via the interactive edit
+mode at various points during execution.
+
+\textbf{Run~1} (TerminalOutput1) performed five deletions in the order:
+$s_4 \to s_3 \to s_8 \to s_7 \to s_2$.
+\textbf{Run~2} (TerminalOutput2) performed four deletions:
+$s_2 \to s_5 \to s_3 \to s_6$.
+Both runs ended with 10 CSVs and a 3-step path to the goal.
+
+\subsection{Deletion Mechanism}
+
+When a state $X$ is removed the \emph{short-circuit} rule redistributes arcs:
+for every incoming arc $Z \xrightarrow{act} X$, the arc is redirected to
+$Z \xrightarrow{act} X'$, where $X'$ is the target of $X \xrightarrow{act}$ in
+the pre-deletion graph.  If $X$ had no outgoing arc for action $act$, the
+incoming arc is dropped.  All outgoing arcs of $X$ are removed.
+
+Simultaneously, all CSVs whose associated BSV (or its DSVs) appears anywhere in
+their source or target sets are purged from the Modeller.  The Planner is then
+re-synchronised from the surviving CSV set.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Run~1 Analysis (TerminalOutput1)}
+
+\subsection{Baseline — Episodes 1--3}
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Episode~1 steps & 17 (random walk) \\
+Episode~2--3 steps & 5 (planned: $s_0 \xrightarrow{a} s_1 \xrightarrow{b} s_4 \xrightarrow{a} s_6 \xrightarrow{a} s_8 \xrightarrow{a} s_9$) \\
+CSVs at convergence & 24 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Episode~1 explored 12 unique transitions in 17 random steps, creating 24 CSVs
+(2 per transition).  From Episode~2 the Planner immediately found the optimal
+known 5-step path.
+
+\subsection{Deletion~1 — Remove $s_4$ (Episode~4)}
+
+\textbf{Structural change.}
+$s_4$'s outgoing arcs ($a\!\to\!s_6$, $b\!\to\!s_7$) were used to reroute its
+incoming arcs:
+\begin{align*}
+  s_1 &\xrightarrow{b} s_4 \;\Rightarrow\; s_1 \xrightarrow{b} s_7 \\
+  s_6 &\xrightarrow{b} s_4 \;\Rightarrow\; s_6 \xrightarrow{b} s_7
+\end{align*}
+
+\textbf{CSVs purged: 6} (transitions $s_1\!\to\!s_4$, $s_4\!\to\!s_6$,
+$s_4\!\to\!s_7$, each contributing 2 CSVs).
+
+\textbf{Behaviour.}  The Planner lost its best-known path.  The agent explored
+randomly and discovered the alternative route
+$s_0 \xrightarrow{b} s_2 \xrightarrow{a} s_3 \xrightarrow{a} s_6 \xrightarrow{a} s_8 \xrightarrow{a} s_9$.
+The previously unseen transition $s_3\!\to\!s_6$ was learned (+2 CSVs → 22).
+\textit{Steps remained at 5 — same efficiency, different route.}
+
+\subsection{Deletion~2 — Remove $s_3$ (Episode~7)}
+
+\textbf{Structural change.}
+\begin{align*}
+  s_1 &\xrightarrow{a} s_3 \;\Rightarrow\; s_1 \xrightarrow{a} s_6 \\
+  s_2 &\xrightarrow{a} s_3 \;\Rightarrow\; s_2 \xrightarrow{a} s_6
+\end{align*}
+
+\textbf{CSVs purged: 8} ($s_1\!\to\!s_3$, $s_2\!\to\!s_3$, $s_3\!\to\!s_6$,
+$s_3\!\to\!s_1$; $4 \times 2 = 8$).
+
+\textbf{Behaviour.}  The agent discovered the route
+$s_0 \xrightarrow{a} s_1 \xrightarrow{b} s_7 \xrightarrow{a} s_8 \xrightarrow{a} s_9$,
+which skips $s_3$ entirely via the rerouted arc $s_1\!\to\!b\!\to\!s_7$.
+New CSVs: $s_1\!\to\!s_7$ and $s_7\!\to\!s_8$ (+4 → 18).
+\textit{Path shortened from 5 to 4 steps.}
+
+\subsection{Deletion~3 — Remove $s_8$ (Episode~11)}
+
+\textbf{Structural change.}
+$s_8$'s only known outgoing arc ($a\!\to\!s_9$) was used to connect its
+predecessors directly to the goal:
+\begin{align*}
+  s_6 &\xrightarrow{a} s_8 \;\Rightarrow\; s_6 \xrightarrow{a} s_9 \\
+  s_7 &\xrightarrow{a} s_8 \;\Rightarrow\; s_7 \xrightarrow{a} s_9
+\end{align*}
+
+\textbf{CSVs purged: 6} ($s_6\!\to\!s_8$, $s_7\!\to\!s_8$, $s_8\!\to\!s_9$).
+
+\textbf{Behaviour.}  The agent discovered
+$s_0 \xrightarrow{b} s_2 \xrightarrow{b} s_5 \xrightarrow{a} s_7 \xrightarrow{a} s_9$
+(4 steps), then from Episode~12 the Planner found
+$s_0 \xrightarrow{a} s_1 \xrightarrow{b} s_7 \xrightarrow{a} s_9$ (3 steps).
+\textit{Path shortened from 4 to 3 steps.}
+
+\subsection{Deletion~4 — Remove $s_7$ (Episode~15)}
+
+\textbf{Structural change.}  $s_7$'s successors were $a\!\to\!s_9$,
+$b\!\to\!s_5$.
+\begin{align*}
+  s_1 &\xrightarrow{b} s_7 \;\Rightarrow\; s_1 \xrightarrow{b} s_5 \\
+  s_5 &\xrightarrow{a} s_7 \;\Rightarrow\; s_5 \xrightarrow{a} s_9 \\
+  s_6 &\xrightarrow{b} s_7 \;\Rightarrow\; s_6 \xrightarrow{b} s_5
+\end{align*}
+
+\textbf{CSVs purged: 8.}
+
+\textbf{Behaviour.}  The direct shortcut $s_1\!\to\!s_7\!\to\!s_9$ disappeared.
+The agent required 8 steps in Episode~15 (cycling through $s_5, s_2, s_6$) before
+re-converging.  By Episode~16 the Planner found the new 3-step path
+$s_0 \xrightarrow{b} s_2 \xrightarrow{a} s_6 \xrightarrow{a} s_9$.
+\textit{Steps temporarily rose to 8, then returned to 3.}
+
+\subsection{Deletion~5 — Remove $s_2$ (Episode~19)}
+
+\textbf{Structural change.}
+$s_2$'s successors: $a\!\to\!s_6$, $b\!\to\!s_5$.
+\begin{align*}
+  s_0 &\xrightarrow{b} s_2 \;\Rightarrow\; s_0 \xrightarrow{b} s_5
+\end{align*}
+
+\textbf{CSVs purged: 8.}
+
+\textbf{Behaviour.}  The agent discovered
+$s_0 \xrightarrow{a} s_1 \xrightarrow{a} s_6 \xrightarrow{a} s_9$ (3 steps),
+learning the new direct arc $s_1\!\to\!s_6$ (+2 CSVs).
+Notably, this rerouted arc had been structurally present since Deletion~2
+(when $s_3$ was removed and $s_1\!\to\!a$ was redirected to $s_6$) but had
+never been traversed in 12 intervening episodes.  Deletion forced exploration
+of a dormant arc.
+
+\subsection{Run~1 Summary}
+
+\begin{center}
+\begin{tabular}{llr}
+\toprule
+\textbf{Episode range} & \textbf{Event} & \textbf{Steps / CSVs} \\
+\midrule
+Ep 1      & Exploration (random)    & 17 steps, 24 CSVs \\
+Ep 2--3   & Baseline stable         & 5 steps, 24 CSVs \\
+Ep 4      & After $s_4$ deletion    & 5 steps, 22 CSVs \\
+Ep 7      & After $s_3$ deletion    & 4 steps, 18 CSVs \\
+Ep 12     & After $s_8$ deletion    & 3 steps, 16 CSVs \\
+Ep 15     & After $s_7$ deletion    & 8 steps, 16 CSVs \\
+Ep 16     & Re-converged            & 3 steps, 16 CSVs \\
+Ep 19--20 & After $s_2$ deletion    & 3 steps, 10 CSVs \\
+\midrule
+\multicolumn{2}{l}{Final avg.\ steps (20 eps)} & 4.7 \\
+\multicolumn{2}{l}{Final CSV count}            & 10 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Run~2 Analysis (TerminalOutput2)}
+
+\subsection{Baseline — Episodes 1--3}
+
+The agent explored via a different initial path ($s_0 \xrightarrow{b} s_2 \xrightarrow{a}
+s_3 \xrightarrow{a} s_6 \xrightarrow{a} s_8 \xrightarrow{a} s_9$), creating 18
+CSVs.  The Planner converged to this 5-step route from Episode~2.
+
+\subsection{Deletion~1 — Remove $s_2$ (Episode~4)}
+
+\textbf{Structural change.}
+$s_2$'s successors: $a\!\to\!s_3$, $b\!\to\!s_5$.
+\begin{align*}
+  s_0 &\xrightarrow{b} s_2 \;\Rightarrow\; s_0 \xrightarrow{b} s_5 \\
+  s_5 &\xrightarrow{b} s_2 \;\Rightarrow\; s_5 \xrightarrow{b} s_5 \quad
+  \textbf{(self-loop!)}
+\end{align*}
+
+\textbf{Critical observation — self-loop trap.}
+Because $s_5\!\xrightarrow{b}\!s_2\!\xrightarrow{b}\!s_5$, the short-circuit
+produces a self-loop $s_5\!\xrightarrow{b}\!s_5$.  In a self-loop the BSV does
+not change state, so no DSVs fire, no learning occurs, and the agent can loop
+indefinitely.  In Episode~4 the agent executed $s_5\!\xrightarrow{b}\!s_5$ seven
+consecutive times before randomly choosing action~$a$ to escape, inflating the
+episode to 13 steps.
+
+\textbf{Behaviour after escape.}  The agent found
+$s_0 \xrightarrow{b} s_5 \xrightarrow{a} s_7 \xrightarrow{a} s_8 \xrightarrow{a} s_9$
+(4 steps).  From Episode~5 this became the planned path.
+
+\subsection{Deletion~2 — Remove $s_5$ (Episode~7)}
+
+\textbf{Structural change.}
+$s_5$'s only valid successor was $a\!\to\!s_7$ (the $b$-arc was a self-loop
+and excluded from successors).  Both incoming arcs used action $b$:
+\begin{align*}
+  s_0 &\xrightarrow{b} s_5 \;\Rightarrow\; \text{no b-successor} \Rightarrow \textbf{DROPPED} \\
+  s_7 &\xrightarrow{b} s_5 \;\Rightarrow\; \text{no b-successor} \Rightarrow \textbf{DROPPED}
+\end{align*}
+
+Action~$b$ from $s_0$ and $s_7$ became dead ends.  This forced the agent
+exclusively onto action~$a$ paths, discovering the left branch for the first time:
+\[
+  s_0 \xrightarrow{a} s_1 \xrightarrow{a} s_3 \xrightarrow{a} s_6
+  \xrightarrow{a} s_8 \xrightarrow{a} s_9 \quad (5 \text{ steps})
+\]
+Transitions $s_0\!\to\!s_1$ and $s_1\!\to\!s_3$ had never been visited in
+Run~2 before this deletion.  New CSVs for both (+4 → 16).
+
+\textbf{Forced exploration:} without this deletion the Planner would have
+continued routing via $s_0\!\xrightarrow{b}$ indefinitely.
+
+\subsection{Deletion~3 — Remove $s_3$ (Episode~10)}
+
+\textbf{Structural change.}  Only one incoming arc remained after earlier deletions:
+\[
+  s_1 \xrightarrow{a} s_3 \;\Rightarrow\; s_1 \xrightarrow{a} s_6
+\]
+
+\textbf{CSVs purged: 4} (only $s_1\!\to\!s_3$ and $s_3\!\to\!s_6$ survived
+from earlier purges).
+
+\textbf{Behaviour.}  The agent randomly chose $b$ from $s_1$, landing on $s_4$
+(the original arc $s_1\!\xrightarrow{b}\!s_4$, never rerouted).  The Planner
+already knew $s_4\!\to\!s_6$ from Episode~1 exploration, completing the path
+$s_0 \xrightarrow{a} s_1 \xrightarrow{b} s_4 \xrightarrow{a} s_6
+\xrightarrow{a} s_8 \xrightarrow{a} s_9$ (5 steps).
+
+\subsection{Deletion~4 — Remove $s_6$ (Episode~12)}
+
+\textbf{Structural change.}
+$s_6$'s successor $a\!\to\!s_8$ was used to reroute:
+\begin{align*}
+  s_4 &\xrightarrow{a} s_6 \;\Rightarrow\; s_4 \xrightarrow{a} s_8 \\
+  s_1 &\xrightarrow{a} s_6 \;\Rightarrow\; s_1 \xrightarrow{a} s_8
+\end{align*}
+
+\textbf{Behaviour.}  Both $s_4$ and $s_1$ (via $a$) now reached $s_8$ directly.
+The agent took $s_0 \xrightarrow{a} s_1 \xrightarrow{a} s_8 \xrightarrow{a} s_9$
+in 3 steps.  New CSV: $s_1\!\to\!s_8$ (+2 → 10).  From Episode~13 the Planner
+locked onto this 3-step path for all remaining 8 episodes.
+\textit{Single deletion collapsed two hops into one, reducing path length by 2.}
+
+\subsection{Run~2 Summary}
+
+\begin{center}
+\begin{tabular}{llr}
+\toprule
+\textbf{Episode range} & \textbf{Event} & \textbf{Steps / CSVs} \\
+\midrule
+Ep 1      & Exploration (random)    & 9 steps, 18 CSVs \\
+Ep 2--3   & Baseline stable         & 5 steps, 18 CSVs \\
+Ep 4      & After $s_2$ deletion (self-loop trap) & 13 steps, 18 CSVs \\
+Ep 5--6   & Re-converged            & 4 steps, 18 CSVs \\
+Ep 7      & After $s_5$ deletion (new branch) & 5 steps, 16 CSVs \\
+Ep 10     & After $s_3$ deletion    & 5 steps, 14 CSVs \\
+Ep 12     & After $s_6$ deletion    & 3 steps, 10 CSVs \\
+Ep 13--20 & Fully stable            & 3 steps, 10 CSVs \\
+\midrule
+\multicolumn{2}{l}{Final avg.\ steps (20 eps)} & 4.6 \\
+\multicolumn{2}{l}{Final CSV count}            & 10 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Cross-Run Conclusions}
+
+\subsection{Convergence to the Same Endpoint}
+
+Both runs — with entirely different deletion sequences — ended at 10 CSVs and a
+3-step path to the goal.  The short-circuit mechanism reliably preserved goal
+reachability across all 9 deletions combined.
+
+\subsection{Novelty Spikes After Each Deletion}
+
+Every deletion caused a burst of fully novel information-gain events ($I=1.0$)
+for the newly rerouted transitions, even if those transitions had been seen many
+times previously (their CSVs were purged).  The Modeller re-learned the new
+structure in one or two episodes in every observed case.
+
+\subsection{Self-Loop Trap: A Failure Mode of Short-Circuit Rerouting}
+
+When a removed state $X$ has an outgoing arc $X\xrightarrow{b}Y$ and an
+incoming arc $Y\xrightarrow{b}X$ (a mutual $b$-cycle), the short-circuit
+produces $Y\xrightarrow{b}Y$ — a self-loop.  No DSVs fire on a self-loop, so
+no learning occurs and the agent wastes steps until it randomly chooses a
+different action.  This was the most disruptive failure mode observed, inflating
+one episode to 13 steps.  Any implementation of short-circuit deletion should
+detect and handle this case explicitly.
+
+\subsection{Deletion Can Force Exploration of Never-Visited Branches}
+
+In Run~2, the agent used the $b$-branch ($s_0\!\to\!s_2$) exclusively for three
+baseline episodes; the $a$-branch ($s_0\!\to\!s_1$) was never visited.  After
+$s_2$ and $s_5$ were removed, the $b$-branch was structurally destroyed and the
+agent was forced onto the $a$-branch for the first time.  Deletion acted as a
+forced curriculum that broadened exploration beyond what the Planner would have
+chosen independently.
+
+\subsection{Path Length Is Not Monotonically Reduced}
+
+Removing a node that is currently on the active planned path causes a temporary
+detour until a new shorter path is discovered.  Recovery took at most one episode
+in all observed cases.  However, deleting a relay with no short alternative
+(Run~1, $s_7$ deletion, Episode~15) caused a spike from 3 to 8 steps.
+
+\subsection{Information Gain Dynamics}
+
+Between deletions, the gain values for frequently traversed transitions
+decreaseed steadily: $1.00 \to 0.50 \to 0.33 \to 0.14 \to \text{skip}$.
+Deletions reset the relevant gains back to 1.00, injecting novelty and
+keeping the Modeller actively learning.  Without deletions, the system would
+approach a near-zero-gain plateau after approximately 7--10 repetitions of the
+same transition.
+
+\subsection{Order of Deletions Matters}
+
+Removing a node early (few CSVs to purge) causes less disruption but leaves
+the agent with less knowledge to rebuild quickly.  Removing a node late (many
+CSVs to purge) is more disruptive but the simpler remaining graph speeds
+re-convergence.  In Run~1, late deletions (Episodes~15--19) each caused only
+one-episode disruptions despite purging 8 CSVs, because the remaining graph was
+already simple.
+
+\subsection{Structural Impact per Deletion Sequence}
+
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{Deletion} & \textbf{CSVs purged} & \textbf{Disruption (eps)} &
+\textbf{$\Delta$ steps} & \textbf{New CSVs learned} \\
+\midrule
+R1: $s_4$ & 6 & 1 & $0$ & $+4$ \\
+R1: $s_3$ & 8 & 1 & $-1$ & $+4$ \\
+R1: $s_8$ & 6 & 1 & $-1$ & $+4$ \\
+R1: $s_7$ & 8 & 1 & $0^*$ & $+6$ \\
+R1: $s_2$ & 8 & 1 & $0$ & $+2$ \\
+\midrule
+R2: $s_2$ & 8 & 2\textsuperscript{\dag} & $+8^*$ & $+4$ \\
+R2: $s_5$ & 6 & 1 & $+1$ & $+4$ \\
+R2: $s_3$ & 4 & 1 & $0$ & $+2$ \\
+R2: $s_6$ & 6 & 1 & $-2$ & $+2$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+{\small ${}^*$ Temporarily spiked before re-converging.\quad
+\textsuperscript{\dag} Self-loop trap extended disruption.}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Overall Conclusion}
+
+This report has documented the full development of a Modeller--Planner system
+from first principles through interactive structural modification.  Part~I
+motivated the FSM environment as the correct testbed.  Parts~II and III
+identified and corrected five implementation defects, producing a Modeller that
+converges correctly and a Planner that navigates goal-directedly.  Part~IV
+extended the framework with runtime FSM editing and demonstrated that:
+
+\begin{enumerate}[noitemsep]
+  \item The short-circuit deletion mechanism reliably preserves goal reachability.
+  \item The Modeller and Planner adapt to structural changes within one to two
+        episodes.
+  \item Self-loops arising from mutual arc cycles are a concrete failure mode
+        requiring explicit detection.
+  \item Forced deletions can drive exploration of branches the Planner would
+        never visit autonomously, functioning as an external curriculum.
+  \item Despite different deletion orders, both experimental runs converged to
+        the same 10-CSV, 3-step-path endpoint, suggesting that the core learning
+        dynamics are robust to the specific sequence of interventions.
+\end{enumerate}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{plain}
+\begin{thebibliography}{9}
+
+\bibitem{erden2025}
+Z.~D.~Erden and B.~Faltings,
+``Foundations of a Developmental Design Paradigm for Integrated Continual
+Learning, Deliberative Behavior, and Comprehensibility,''
+\emph{IEEE Transactions on Emerging Topics in Computational Intelligence},
+2025.
+\href{https://doi.org/10.1109/TETCI.2025.3628744}{doi:10.1109/TETCI.2025.3628744}
+
+\bibitem{minigrid}
+M.~Chevalier-Boisvert et al.,
+``Minigrid \& Miniworld: Modular \& Customizable Reinforcement Learning
+Environments for Goal-Oriented Tasks,''
+\emph{NeurIPS Datasets and Benchmarks Track}, 2023.
+
+\end{thebibliography}
+
+\end{document}

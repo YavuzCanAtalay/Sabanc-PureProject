@@ -1,71 +1,165 @@
 ============================================================
  Results — Ep20
- FSM size: 5 states   |   Episodes: 20
- Avg steps to goal: 10.1   |   Total CSVs learned: 16
+ FSM size: 10 states   |   Episodes: 20
+ Avg steps to goal: 4.6   |   Total CSVs learned: 10
 ============================================================
 
 Transition                       Times seen   Novel save
 --------------------------------------------------------
-  s0 --[a]--> s1                             32          YES
-  s0 --[b]--> s2                             38          YES
-  s1 --[a]--> s3                             25          YES
-  s1 --[b]--> s0                             28          YES
-  s2 --[a]--> s3                             16          YES
-  s2 --[b]--> s0                             22          YES
-  s3 --[a]--> s4                             20          YES
-  s3 --[b]--> s1                             21          YES
+  s0 --[a]--> s1                             14          YES
+  s1 --[a]--> s8                              9          YES
+  s1 --[b]--> s4                              2          YES
+  s4 --[a]--> s8                    not visited             
+  s4 --[b]--> s7                    not visited             
+  s7 --[a]--> s8                              3          YES
+  s8 --[a]--> s9                             20          YES
+  s8 --[b]--> s4                    not visited             
 --------------------------------------------------------
-  Coverage: 8/8 transitions visited (100%)
+  Coverage: 18/8 transitions visited (225%)
 
 Learned CSV patterns:
 --------------------------------------------------------
-  C1:
+  C17:
+    target  : ['in_s8_D']
+    pos src : ['in_s8_D', 'in_s9', 'in_s9_A', 'did_a']
+  C18:
+    target  : ['in_s9_A']
+    pos src : ['in_s8_D', 'in_s9', 'in_s9_A', 'did_a']
+  C25:
+    target  : ['in_s7_D']
+    pos src : ['in_s7_D', 'in_s8', 'in_s8_A', 'did_a']
+  C26:
+    target  : ['in_s8_A']
+    pos src : ['in_s7_D', 'in_s8', 'in_s8_A', 'did_a']
+  C27:
     target  : ['in_s0_D']
     pos src : ['in_s0_D', 'in_s1', 'in_s1_A', 'did_a']
-  C2:
+  C28:
     target  : ['in_s1_A']
     pos src : ['in_s0_D', 'in_s1', 'in_s1_A', 'did_a']
-  C3:
-    target  : ['in_s0_A']
-    pos src : ['in_s0', 'in_s0_A', 'in_s1_D', 'did_b']
-  C4:
+  C31:
     target  : ['in_s1_D']
-    pos src : ['in_s0', 'in_s0_A', 'in_s1_D', 'did_b']
-  C5:
-    target  : ['in_s0_D']
-    pos src : ['in_s0_D', 'in_s2', 'in_s2_A', 'did_b']
-  C6:
-    target  : ['in_s2_A']
-    pos src : ['in_s0_D', 'in_s2', 'in_s2_A', 'did_b']
-  C7:
-    target  : ['in_s2_D']
-    pos src : ['in_s2_D', 'in_s3', 'in_s3_A', 'did_a']
-  C8:
-    target  : ['in_s3_A']
-    pos src : ['in_s2_D', 'in_s3', 'in_s3_A', 'did_a']
-  C9:
-    target  : ['in_s3_D']
-    pos src : ['in_s3_D', 'in_s4', 'in_s4_A', 'did_a']
-  C10:
+    pos src : ['in_s1_D', 'in_s4', 'in_s4_A', 'did_b']
+  C32:
     target  : ['in_s4_A']
-    pos src : ['in_s3_D', 'in_s4', 'in_s4_A', 'did_a']
-  C11:
-    target  : ['in_s1_A']
-    pos src : ['in_s1', 'in_s1_A', 'in_s3_D', 'did_b']
-  C12:
-    target  : ['in_s3_D']
-    pos src : ['in_s1', 'in_s1_A', 'in_s3_D', 'did_b']
-  C13:
-    target  : ['in_s0_A']
-    pos src : ['in_s0', 'in_s0_A', 'in_s2_D', 'did_b']
-  C14:
-    target  : ['in_s2_D']
-    pos src : ['in_s0', 'in_s0_A', 'in_s2_D', 'did_b']
-  C15:
+    pos src : ['in_s1_D', 'in_s4', 'in_s4_A', 'did_b']
+  C33:
     target  : ['in_s1_D']
-    pos src : ['in_s1_D', 'in_s3', 'in_s3_A', 'did_a']
-  C16:
-    target  : ['in_s3_A']
-    pos src : ['in_s1_D', 'in_s3', 'in_s3_A', 'did_a']
+    pos src : ['in_s1_D', 'in_s8', 'in_s8_A', 'did_a']
+  C34:
+    target  : ['in_s8_A']
+    pos src : ['in_s1_D', 'in_s8', 'in_s8_A', 'did_a']
 
+============================================================
+ State Deletions
+============================================================
+  [1] Removed: s2   |   Episode 4, Step 0
+       CSVs: 18 → 10  (−8 purged)
+
+       Outgoing arcs absorbed (short-circuit source):
+         s2 --[a]--> s3
+         s2 --[b]--> s5
+
+       Incoming arcs rerouted:
+         s0 --[b]--> s2   =>   s0 --[b]--> s5
+         s5 --[b]--> s2   =>   s5 --[b]--> s5
+
+       Post-deletion transition map:
+         s0 --[a]--> s1
+         s0 --[b]--> s5
+         s1 --[a]--> s3
+         s1 --[b]--> s4
+         s3 --[a]--> s6
+         s3 --[b]--> s1
+         s4 --[a]--> s6
+         s4 --[b]--> s7
+         s5 --[a]--> s7
+         s6 --[a]--> s8
+         s6 --[b]--> s4
+         s7 --[a]--> s8
+         s7 --[b]--> s5
+         s8 --[a]--> s9
+         s8 --[b]--> s6
+
+       Learning coverage after deletion: 5/15 transitions visited (33%)
+
+  --------------------------------------------------------
+  [2] Removed: s5   |   Episode 7, Step 0
+       CSVs: 18 → 12  (−6 purged)
+
+       Outgoing arcs absorbed (short-circuit source):
+         s5 --[a]--> s7
+         s5 --[b]--> s5
+
+       Incoming arcs DROPPED (no valid successor):
+         s0 --[b]--> s5  [removed]
+         s7 --[b]--> s5  [removed]
+
+       Post-deletion transition map:
+         s0 --[a]--> s1
+         s1 --[a]--> s3
+         s1 --[b]--> s4
+         s3 --[a]--> s6
+         s3 --[b]--> s1
+         s4 --[a]--> s6
+         s4 --[b]--> s7
+         s6 --[a]--> s8
+         s6 --[b]--> s4
+         s7 --[a]--> s8
+         s8 --[a]--> s9
+         s8 --[b]--> s6
+
+       Learning coverage after deletion: 6/12 transitions visited (50%)
+
+  --------------------------------------------------------
+  [3] Removed: s3   |   Episode 10, Step 0
+       CSVs: 16 → 12  (−4 purged)
+
+       Outgoing arcs absorbed (short-circuit source):
+         s3 --[a]--> s6
+         s3 --[b]--> s1
+
+       Incoming arcs rerouted:
+         s1 --[a]--> s3   =>   s1 --[a]--> s6
+
+       Post-deletion transition map:
+         s0 --[a]--> s1
+         s1 --[a]--> s6
+         s1 --[b]--> s4
+         s4 --[a]--> s6
+         s4 --[b]--> s7
+         s6 --[a]--> s8
+         s6 --[b]--> s4
+         s7 --[a]--> s8
+         s8 --[a]--> s9
+         s8 --[b]--> s6
+
+       Learning coverage after deletion: 6/10 transitions visited (60%)
+
+  --------------------------------------------------------
+  [4] Removed: s6   |   Episode 12, Step 0
+       CSVs: 14 → 8  (−6 purged)
+
+       Outgoing arcs absorbed (short-circuit source):
+         s6 --[a]--> s8
+         s6 --[b]--> s4
+
+       Incoming arcs rerouted:
+         s1 --[a]--> s6   =>   s1 --[a]--> s8
+         s4 --[a]--> s6   =>   s4 --[a]--> s8
+         s8 --[b]--> s6   =>   s8 --[b]--> s4
+
+       Post-deletion transition map:
+         s0 --[a]--> s1
+         s1 --[a]--> s8
+         s1 --[b]--> s4
+         s4 --[a]--> s8
+         s4 --[b]--> s7
+         s7 --[a]--> s8
+         s8 --[a]--> s9
+         s8 --[b]--> s4
+
+       Learning coverage after deletion: 4/8 transitions visited (50%)
+
+  --------------------------------------------------------
 ============================================================
